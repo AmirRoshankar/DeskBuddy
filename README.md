@@ -45,6 +45,16 @@ These are tool-proxy paths: validity checks every segment against inflated 2D ob
 - **Corrections based on what the arm actually does.** Encoder feedback, Kalman state estimation and webcam tracking support bounded execution corrections. Local XY probes estimate an image Jacobian for fine alignment.
 - **Experiments that can be rerun without hardware.** Shared datasets, held-out families, training seeds and MuJoCo gravity/contact experiments separate geometric, simulation and physical results.
 
+## How training and grasping work
+
+- **Zero human demonstrations for motion and grasp training.** Training data comes from generated RRT paths, procedural grasp geometry and simulated contact outcomes. No recorded robot demonstrations or teleoperation trajectories are used. Object detection uses pretrained YOLO.
+- **Learning to plan.** MLP, FM and iMF train on the same RRT-generated paths, conditioned on start, goal and obstacles. MLP directly predicts a path; FM and iMF learn to turn noise into paths, with iMF targeting one network evaluation.
+- **Learning where to grasp.** The live iMF rim model trains on 10,000 synthetic can-grasp examples. Given can dimensions and an approach direction, it predicts an object-relative position, orientation and jaw opening. At runtime, it generates 32 candidates; geometry and reachability checks select an executable approach.
+- **Training with physics.** A separate experiment generates 32,000 MuJoCo gripper-and-can rollouts with gravity, friction, contact and varied can mass. Successful simulated grasps train another iMF checkpoint. The live rim action uses the geometry-trained checkpoint; the physics-trained version is evaluated separately.
+- **Programmed execution.** Numerical IK, whole-arm planning and feedback control turn grasp proposals into approach, close, lift, transfer and release motions. Can dimensions, rim corrections, gripper commands, visual pickup checks and up to five attempts are explicit control logic. Body and pour-hole grasp modes use geometric rules.
+
+[Grasp model and training](docs/guides/can-rim-grasp-training.md) · [Physics experiments](docs/guides/can-physics-and-retries.md) · [Planner formulations](docs/research/model-formulation-audit.md)
+
 ## Setup
 
 ![DeskBuddy physical setup](docs/assets/setup-photo.webp)
