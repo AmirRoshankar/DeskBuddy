@@ -57,6 +57,8 @@ These are tool-proxy paths: validity checks every segment against inflated 2D ob
 
 **Action chunking and sim-to-real:** an experimental state-based ACT learns eight-action sequences from randomized MuJoCo can transfers. The hybrid controller combines learned transit with numerical refinement, visual alignment and explicit grasp/release phases. Live RGB paper tracking maintains small camera-pose corrections. [Training, evaluation and setup improvements](docs/research/act-and-sim-to-real.md).
 
+**Automatic camera calibration:** one action detects the marked A4 sheet and two known-height columns, aligns both RGB cameras and updates the metric 3D view. [Setup and scope](docs/guides/automatic-camera-calibration.md).
+
 ## Setup
 
 ![DeskBuddy physical setup](docs/assets/setup-photo.webp)

@@ -106,6 +106,8 @@ def run(config, live=False, robot_state=False, config_path=None):
         initial_status = "MF retired · iMF selected. " + initial_status
 
     def request_stop():
+        if state.get("automatic_cameras"):
+            state["automatic_cameras"].cancel()
         if state.get("auto_calibration"):
             state["auto_calibration"].stop()
         state.pop("auto_grab_token", None)
@@ -148,6 +150,7 @@ def run(config, live=False, robot_state=False, config_path=None):
         on_home=lambda: home(),
         on_set_home=lambda: set_home(),
         on_calibrate_views=lambda: calibrate_cameras(),
+        on_auto_cameras=lambda: automatic_cameras(),
         act_enabled=config.get("can_act_enabled", False),
         on_act=lambda value: change_act(value),
         live_alignment=config.get("live_paper_alignment", False),
@@ -375,7 +378,103 @@ def run(config, live=False, robot_state=False, config_path=None):
 
     webcam_view.bind("<Button-1>", lambda event: select_camera(event, True))
 
+    def automatic_cameras():
+        nonlocal route_version, scene_map
+        current = state.get("automatic_cameras")
+        if current is not None and current.active:
+            status.set("Automatic camera calibration is already running")
+            return
+        if (
+            state.get("motion_job") is not None
+            or state.get("calibration_job") is not None
+            or state.get("robot_io_paused")
+        ):
+            status.set("Finish the arm operation before automatic camera calibration")
+            return
+        if route_future is not None and not route_future.done():
+            status.set(
+                "Wait for the current preview to finish before camera calibration"
+            )
+            return
+        from .ui.field_calibration import AutomaticCameras
+
+        def frames():
+            first, second = state.get("frame"), state.get("secondary_frame")
+            if (
+                first is None
+                or second is None
+                or state.get("camera_stale")
+                or time.time() - second[1] > 1
+            ):
+                return None
+            intr = first[2]
+            intrinsics = {
+                key: intr[key] if isinstance(intr, dict) else getattr(intr, key)
+                for key in ("fx", "fy", "ppx", "ppy")
+            }
+            return first[0], second[0], intrinsics, second[1]
+
+        def complete(result, error):
+            nonlocal route_version, scene_map
+            if result is not None:
+                state["automatic_camera_result"] = result
+                state["automatic_camera_overlay_until"] = time.monotonic() + 12
+            if error:
+                status.set(error)
+                return
+            if state.get("motion_job") is not None:
+                status.set(
+                    "Camera result saved for review; finish motion before applying"
+                )
+                return
+            from .calibration_session import write_json
+            from .field_calibration import apply_result
+            from .multiview import primary_signature
+
+            try:
+                updated = apply_result(config, result)
+                updated["secondary_camera_calibration"]["primary_signature"] = (
+                    primary_signature(updated)
+                )
+                backup = (
+                    Path("runs/calibration-backups")
+                    / f"before-auto-cameras-{time.time_ns()}.json"
+                )
+                write_json(backup, config)
+                if config_path:
+                    write_json(config_path, updated)
+                config.clear()
+                config.update(updated)
+                state.pop("live_alignment_tracker", None)
+                state["obstacle_boxes"] = []
+                state["obstacle_report"] = {}
+                state["can_opening"] = None
+                route_version += 1
+                scene_map = SceneMap()
+                clear_paths()
+                status.set(
+                    "Auto cameras saved · "
+                    + result["pose_validation"]
+                    + " · 3D view updated"
+                )
+            except (ValueError, OSError) as exc:
+                status.set(
+                    f"Auto cameras could not save: {exc}; previous calibration retained"
+                )
+
+        operation = AutomaticCameras(
+            root, frames, config, route_executor, status.set, complete
+        )
+        state["automatic_cameras"] = operation
+        operation.start()
+
     def calibrate_cameras():
+        if (
+            state.get("automatic_cameras") is not None
+            and state["automatic_cameras"].active
+        ):
+            status.set("Wait for automatic camera calibration or press Stop")
+            return
         if state["motion_job"] is not None or state["robot_io_paused"]:
             status.set("Finish the motor operation before aligning camera views.")
             return
@@ -582,6 +681,12 @@ def run(config, live=False, robot_state=False, config_path=None):
             status.set(f"Home was not saved: {exc}")
 
     def home():
+        if (
+            state.get("automatic_cameras") is not None
+            and state["automatic_cameras"].active
+        ):
+            status.set("Wait for automatic camera calibration or press Stop")
+            return
         nonlocal route_version, route_future
         if not passive or state["motion_job"] is not None or state["robot_io_paused"]:
             status.set("Wait for the current operation before Home.")
@@ -719,6 +824,9 @@ def run(config, live=False, robot_state=False, config_path=None):
         window = state.get("camera_alignment_window")
         if window is not None and not window.closed:
             return
+        automatic = state.get("automatic_cameras")
+        if automatic is not None and automatic.active:
+            return
         now = time.monotonic()
         if now < state.get("live_alignment_next", 0):
             return
@@ -750,6 +858,12 @@ def run(config, live=False, robot_state=False, config_path=None):
             status.set("RGB camera alignment refined; preview the target again")
 
     def discard_can(use_imf=False, use_hole=False):
+        if (
+            state.get("automatic_cameras") is not None
+            and state["automatic_cameras"].active
+        ):
+            status.set("Wait for automatic camera calibration or press Stop")
+            return
         nonlocal route_version, route_future
         if not passive or state["motion_job"] is not None or state["robot_io_paused"]:
             status.set("Wait for live motor feedback and an idle arm")
@@ -1182,6 +1296,12 @@ def run(config, live=False, robot_state=False, config_path=None):
         TipPicker(root, lambda: state.get("secondary_frame"), selected)
 
     def start_auto_calibration():
+        if (
+            state.get("automatic_cameras") is not None
+            and state["automatic_cameras"].active
+        ):
+            status.set("Wait for automatic camera calibration or press Stop")
+            return
         from .ui.auto_calibration import AutoCalibration
 
         if (
@@ -1281,6 +1401,12 @@ def run(config, live=False, robot_state=False, config_path=None):
             )
 
     def recalibrate():
+        if (
+            state.get("automatic_cameras") is not None
+            and state["automatic_cameras"].active
+        ):
+            status.set("Wait for automatic camera calibration or press Stop")
+            return
         nonlocal calibration_mode, scene_map
         if (
             state["motion_job"] is not None
@@ -1651,6 +1777,12 @@ def run(config, live=False, robot_state=False, config_path=None):
             root.destroy()
 
     def go():
+        if (
+            state.get("automatic_cameras") is not None
+            and state["automatic_cameras"].active
+        ):
+            status.set("Wait for automatic camera calibration or press Stop")
+            return
         if (
             not passive
             or state.get("bounds_drag") is not None
@@ -2471,6 +2603,15 @@ def run(config, live=False, robot_state=False, config_path=None):
                     def projection(p):
                         return view_project(p, config, intrinsics)
 
+                result = state.get("automatic_camera_result")
+                if result is not None and time.monotonic() < state.get(
+                    "automatic_camera_overlay_until", 0
+                ):
+                    from .field_calibration import debug_image
+
+                    preview = Image.fromarray(
+                        debug_image(np.asarray(preview), result, 0)
+                    )
                 show(left, preview)
                 depth_color, gray_depth = depth_images(
                     scene_map.depth if scene_map.depth is not None else depth
@@ -2619,6 +2760,15 @@ def run(config, live=False, robot_state=False, config_path=None):
                             (tx - 7, ty - 7, tx + 7, ty + 7), outline="#68f1a6", width=2
                         )
                         drawing.text((tx + 10, ty), "Tracked tip", fill="#68f1a6")
+                    result = state.get("automatic_camera_result")
+                    if result is not None and time.monotonic() < state.get(
+                        "automatic_camera_overlay_until", 0
+                    ):
+                        from .field_calibration import debug_image
+
+                        second_image = Image.fromarray(
+                            debug_image(np.asarray(second_image), result, 1)
+                        )
                     show(webcam_view, second_image)
                 elif webcam is not None:
                     webcam_view.configure(

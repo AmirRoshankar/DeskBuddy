@@ -64,6 +64,7 @@ def build(
     on_home=lambda: None,
     on_set_home=lambda: None,
     on_calibrate_views=lambda: None,
+    on_auto_cameras=lambda: None,
     on_discard_zone=lambda: None,
     task_mode="reach",
     act_enabled=False,
@@ -117,6 +118,9 @@ def build(
     ControlButton(header, text="Bounds", command=on_bounds).pack(side="right")
     ControlButton(header, text="Pop out 3D", command=on_scene).pack(
         side="right", padx=8
+    )
+    ControlButton(header, text="Auto cameras", command=on_auto_cameras).pack(
+        side="right", padx=(8, 0)
     )
     ControlButton(header, text="Calibrate views", command=on_calibrate_views).pack(
         side="right"

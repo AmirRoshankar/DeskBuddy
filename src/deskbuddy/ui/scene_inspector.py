@@ -278,6 +278,24 @@ def render_scene(snapshot, view, size=(900, 650), envelopes=True, phase=1.0):
     paper = corners(config, inset=False)
     if paper is not None:
         draw.polygon(project(paper), fill=(235, 232, 218, 38), outline="#e6ddbd")
+    for point in (config.get("secondary_camera_calibration") or {}).get(
+        "reference_grid_base_m", []
+    ):
+        x, y = project(point)[0]
+        draw.ellipse((x - 2, y - 2, x + 2, y + 2), fill="#72b7e4")
+    for reference in (config.get("secondary_camera_calibration") or {}).get(
+        "columns", []
+    ):
+        top = np.asarray(reference["base_xyz_m"], float)
+        bottom = top.copy()
+        bottom[2] -= float(reference["height_m"])
+        line([bottom, top], "#67c9d9", 3)
+        x, y = project(top)[0]
+        draw.line((x - 5, y, x + 5, y), fill="#67c9d9", width=2)
+        draw.line((x, y - 5, x, y + 5), fill="#67c9d9", width=2)
+        draw.text(
+            (x + 7, y - 10), f"{reference['height_m'] * 1000:.1f} mm", fill="#c5edf2"
+        )
     box(low, high, "#527d91")
     if config.get("show_workspace", True):
         from ..workspace_geometry import box_handles
