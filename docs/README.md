@@ -26,3 +26,5 @@
 ## Historical material
 
 `archive/` preserves older operator instructions and plans for context. They are explicitly historical and may contradict later behavior. Use the current guides and code for operation. In particular, **Disable now releases torque**, and current can perception is RGB-only with YOLOE Small. Earlier research names FlowReach/FlowDesk describe stages of this project, now named DeskBuddy.
+
+- [ACT and robust sim-to-real can transfer](research/act-and-sim-to-real.md): chunk training, paired simulation results, live alignment and hardware setup.

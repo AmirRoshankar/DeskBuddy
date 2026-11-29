@@ -45,6 +45,10 @@ DEFAULT = {
     "home_request": False,
     "home_pose_deg": None,
     "can_request": None,
+    "can_act_enabled": False,
+    "can_act_checkpoint": "runs/deskbuddy/act-can-body-v3/act.pt",
+    "live_paper_alignment": False,
+    "can_calibration_uncertainty_m": 0.003,
     "discard_zone": None,
     "task_mode": "reach",
     "flow_checkpoint": "runs/deskbuddy/imf.pt",
@@ -75,6 +79,13 @@ def load_config(path=None):
         a = np.asarray(c[key], float)
         if a.shape != (size,) or not np.isfinite(a).all():
             raise ValueError(f"Invalid {key}")
+    uncertainty = c["can_calibration_uncertainty_m"]
+    if not np.isfinite(uncertainty) or not 0 <= uncertainty <= 0.02:
+        raise ValueError("Can calibration uncertainty must be between 0 and 20 mm")
+    if not isinstance(c["can_act_enabled"], bool) or not isinstance(
+        c["live_paper_alignment"], bool
+    ):
+        raise ValueError("ACT and live alignment switches must be booleans")
     if np.linalg.norm(c["tool_offset_m"]) > 0.025:
         raise ValueError("Tool offset exceeds the supported 25 mm calibration range")
     if not np.all(np.array(c["workspace_max_m"]) > c["workspace_min_m"]):

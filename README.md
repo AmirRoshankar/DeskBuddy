@@ -55,6 +55,8 @@ These are tool-proxy paths: validity checks every segment against inflated 2D ob
 
 [Grasp model and training](docs/guides/can-rim-grasp-training.md) · [Physics experiments](docs/guides/can-physics-and-retries.md) · [Planner formulations](docs/research/model-formulation-audit.md)
 
+**Action chunking and sim-to-real:** an experimental state-based ACT learns eight-action sequences from randomized MuJoCo can transfers. The hybrid controller combines learned transit with numerical refinement, visual alignment and explicit grasp/release phases. Live RGB paper tracking maintains small camera-pose corrections. [Training, evaluation and setup improvements](docs/research/act-and-sim-to-real.md).
+
 ## Setup
 
 ![DeskBuddy physical setup](docs/assets/setup-photo.webp)

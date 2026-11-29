@@ -148,6 +148,10 @@ def run(config, live=False, robot_state=False, config_path=None):
         on_home=lambda: home(),
         on_set_home=lambda: set_home(),
         on_calibrate_views=lambda: calibrate_cameras(),
+        act_enabled=config.get("can_act_enabled", False),
+        on_act=lambda value: change_act(value),
+        live_alignment=config.get("live_paper_alignment", False),
+        on_live_alignment=lambda value: change_live_alignment(value),
     )
     left, right, depth_view = dashboard.color, dashboard.diagram, dashboard.depth
     webcam_view = dashboard.webcam
@@ -391,6 +395,7 @@ def run(config, live=False, robot_state=False, config_path=None):
             return
 
         rgb, depth, intrinsics = state["frame"]
+        state.pop("live_alignment_tracker", None)
 
         def save_alignment(result):
             if result.get("camera_only"):
@@ -682,6 +687,67 @@ def run(config, live=False, robot_state=False, config_path=None):
         except ValueError as exc:
             state["discard_points"] = []
             status.set(f"Discard zone: {exc}; select four corners again")
+
+    def change_act(value):
+        config["can_act_enabled"] = bool(value)
+        status.set(
+            "ACT transit chunks enabled; contact and grip remain checked"
+            if value
+            else "Numerical can transit"
+        )
+
+    def change_live_alignment(value):
+        from .live_alignment import LiveAlignment
+
+        config["live_paper_alignment"] = bool(value)
+        state["live_alignment_tracker"] = LiveAlignment()
+        state["live_alignment_next"] = 0.0
+        status.set(
+            "Tracking the fixed paper in RGB; alignment updates only while idle"
+            if value
+            else "Live alignment off"
+        )
+
+    def update_live_alignment():
+        nonlocal route_version
+        if (
+            not config.get("live_paper_alignment")
+            or calibration_mode
+            or state.get("camera_stale")
+        ):
+            return
+        window = state.get("camera_alignment_window")
+        if window is not None and not window.closed:
+            return
+        now = time.monotonic()
+        if now < state.get("live_alignment_next", 0):
+            return
+        state["live_alignment_next"] = now + 0.75
+        if "live_alignment_tracker" not in state:
+            from .live_alignment import LiveAlignment
+
+            state["live_alignment_tracker"] = LiveAlignment()
+        rgb, _, intrinsics = state["frame"]
+        views = {"primary": (rgb, time.time(), intrinsics)}
+        secondary = state.get("secondary_frame")
+        calibration = config.get("secondary_camera_calibration") or {}
+        if secondary is not None and calibration.get("intrinsics"):
+            views["secondary"] = (secondary[0], secondary[1], calibration["intrinsics"])
+        operation = state.get("auto_calibration")
+        calibrating = (
+            operation is not None
+            and not operation.stopped
+            and operation.index < len(getattr(operation, "targets", [None]))
+        )
+        idle = state.get("motion_job") is None and not calibrating
+        if route_future is not None and not route_future.done():
+            idle = False
+        report = state["live_alignment_tracker"].update(config, views, idle=idle)
+        state["live_alignment_report"] = report
+        if report["changed"]:
+            route_version += 1
+            clear_paths()
+            status.set("RGB camera alignment refined; preview the target again")
 
     def discard_can(use_imf=False, use_hole=False):
         nonlocal route_version, route_future
@@ -1228,6 +1294,7 @@ def run(config, live=False, robot_state=False, config_path=None):
             return
         try:
             invalidate_camera(config, config_path)
+            state.pop("live_alignment_tracker", None)
             calibration_mode = True
             scene_map = SceneMap()
             state.update(
@@ -2244,6 +2311,7 @@ def run(config, live=False, robot_state=False, config_path=None):
                             status.set(
                                 "Webcam tip tracking lost. Select tip again; no colour-based replacement was chosen."
                             )
+                update_live_alignment()
                 if passive:
                     paused = Path("runs/control/pause_robot").exists()
                     if paused and not state["robot_io_paused"]:
@@ -2794,6 +2862,7 @@ def run(config, live=False, robot_state=False, config_path=None):
                     report["planner_overlays"] = state["path_overlays"]
                     report["selection_source"] = state.get("selection_source")
                     report["camera_stale"] = state.get("camera_stale", False)
+                    report["live_alignment"] = state.get("live_alignment_report")
                     report["secondary_camera"] = dict(
                         name=webcam.name if webcam else None,
                         fresh=state["secondary_frame"] is not None,

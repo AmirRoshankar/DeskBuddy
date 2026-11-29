@@ -66,6 +66,10 @@ def build(
     on_calibrate_views=lambda: None,
     on_discard_zone=lambda: None,
     task_mode="reach",
+    act_enabled=False,
+    on_act=lambda value: None,
+    live_alignment=False,
+    on_live_alignment=lambda value: None,
 ):
     apply(root)
     root.title("DeskBuddy")
@@ -237,6 +241,21 @@ def build(
         ControlButton(sidebar, text="Pour-hole grasp", command=on_hole_grasp).pack(
             fill="x", pady=(0, 8)
         )
+    if task_mode == "can_discard":
+        for label, initial, callback in (
+            ("ACT transit chunks", act_enabled, on_act),
+            ("Track camera alignment", live_alignment, on_live_alignment),
+        ):
+            variable = tk.BooleanVar(value=initial)
+            tk.Checkbutton(
+                sidebar,
+                text=label,
+                variable=variable,
+                command=lambda var=variable, action=callback: action(var.get()),
+                font=FONT_SMALL,
+                selectcolor=COLORS.raised,
+                highlightthickness=0,
+            ).pack(anchor="w", pady=(0, 6))
     if controls:
         ControlButton(sidebar, text="Home", command=on_home).pack(fill="x", pady=(0, 8))
         ControlButton(sidebar, text="Set home", command=on_set_home).pack(

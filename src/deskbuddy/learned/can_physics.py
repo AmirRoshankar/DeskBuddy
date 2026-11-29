@@ -159,6 +159,13 @@ def rollout(
     travel=RIM_TRAVEL,
     approach=0.04,
     lid_diameter=None,
+    record=False,
+    policy=None,
+    control_steps=25,
+    initial_hand_offset=None,
+    transfer_delta=(0.12, 0, 0),
+    policy_phases=None,
+    refine_policy_phases=False,
 ):
     import mujoco
 
@@ -174,7 +181,10 @@ def rollout(
     quat = quat / max(np.linalg.norm(quat), 1e-9)
     data.mocap_quat[0] = quat
     target = np.asarray(offset, float)
-    data.mocap_pos[0] = target + [0, 0, approach]
+    initial = target + [0, 0, approach]
+    if initial_hand_offset is not None:
+        initial = initial + np.asarray(initial_hand_offset, float)
+    data.mocap_pos[0] = initial
     hand_joint = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, "hand_free")
     hand_address = model.jnt_qposadr[hand_joint]
     data.qpos[hand_address : hand_address + 3] = data.mocap_pos[0]
@@ -185,21 +195,70 @@ def rollout(
     retained_height = 0.0
     initial_xy = None
     contacts = 0
+    trace = []
+    phase_index = -1
+    hand_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "hand")
+    goal = target + np.asarray(transfer_delta) + [0, 0, 0.06]
 
     def phase(a, b, seconds, gap):
-        nonlocal max_height, contacts
+        nonlocal max_height, contacts, phase_index
+        phase_index += 1
         steps = int(seconds / model.opt.timestep)
+        learned_phase = policy is not None and (
+            policy_phases is None or phase_index in policy_phases
+        )
         for index in range(steps):
             fraction = (index + 1) / steps
             smooth = fraction * fraction * (3 - 2 * fraction)
-            data.mocap_pos[0] = a + (b - a) * smooth
-            data.ctrl[:] = gap / 2
+            command = np.r_[a + (b - a) * smooth, gap]
+            if record or policy is not None:
+                if index % control_steps == 0:
+                    observation = dict(
+                        hand_m=data.xpos[hand_id].copy(),
+                        opening_m=float(data.qpos[-2:].sum()),
+                        can_m=data.xpos[can_id].copy(),
+                        phase_goal_m=np.asarray(b).copy(),
+                        diameter_m=diameter,
+                        height_m=height,
+                        phase=phase_index,
+                        goal_m=goal.copy(),
+                    )
+                    if record:
+                        trace.append(
+                            dict(
+                                observation=observation,
+                                action=command.copy(),
+                                phase=phase_index,
+                            )
+                        )
+                    if learned_phase:
+                        predicted = np.asarray(policy(observation), float)
+                        if predicted.shape != (4,) or not np.isfinite(predicted).all():
+                            raise ValueError(
+                                "Policy must produce finite XYZ and opening"
+                            )
+                        delta = predicted[:3] - data.mocap_pos[0]
+                        distance = np.linalg.norm(delta)
+                        data.mocap_pos[0] += delta * min(
+                            1.0, 0.04 / max(distance, 1e-9)
+                        )
+                        data.ctrl[:] = np.clip(predicted[3], 0, 2 * travel) / 2
+            if not learned_phase:
+                data.mocap_pos[0] = command[:3]
+                data.ctrl[:] = gap / 2
             mujoco.mj_step(model, data)
             max_height = max(max_height, float(data.xpos[can_id, 2]))
             contacts = max(contacts, int(data.ncon))
+        if learned_phase and refine_policy_phases:
+            origin = data.mocap_pos[0].copy()
+            for index in range(150):
+                fraction = (index + 1) / 150
+                data.mocap_pos[0] = origin + (b - origin) * fraction
+                data.ctrl[:] = gap / 2
+                mujoco.mj_step(model, data)
 
     above = target + [0, 0, approach]
-    phase(above, above, 0.1, opening)
+    phase(initial, above, 0.1 if initial_hand_offset is None else 0.35, opening)
     initial_xy = data.xpos[can_id, :2].copy()
     phase(above, target, 0.3, opening)
     phase(target, target, 0.25, 0.0008)
@@ -219,7 +278,7 @@ def rollout(
 
     retained_clearance = bottom()
     pickup = retained_clearance > 0.025
-    destination = lifted + [0.12, 0, 0]
+    destination = lifted + np.asarray(transfer_delta)
     phase(lifted, destination, 0.35, 0.0008)
     transfer_clearance = bottom()
     release = max(0.025, opening)
@@ -227,7 +286,9 @@ def rollout(
     phase(destination, destination, 0.5, release)
     final = data.xpos[can_id].copy()
     dropped = bool(
-        abs(final[0] - 0.12) < 0.05 and abs(final[1]) < 0.05 and abs(bottom()) < 0.005
+        abs(final[0] - transfer_delta[0]) < 0.05
+        and abs(final[1] - transfer_delta[1]) < 0.05
+        and abs(bottom()) < 0.005
     )
     return dict(
         pickup=bool(pickup),
@@ -243,6 +304,7 @@ def rollout(
         contacts_max=contacts,
         physics=True,
         gravity_m_s2=9.81,
+        **({"trace": trace} if record else {}),
     )
 
 

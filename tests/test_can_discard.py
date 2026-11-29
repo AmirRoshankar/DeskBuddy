@@ -440,3 +440,58 @@ def test_miss_is_confirmed_by_detection_gap_before_retrying(monkeypatch):
     assert result["can_discard_completed"] and result["can_attempts"] == 2
     detection = next(r["pickup_detection"] for r in reports if "pickup_detection" in r)
     assert all(detection["can_on_table"]) and detection["jaw_lift_mm"] >= 20
+
+
+def test_body_grasp_search_changes_contact_height_without_moving_the_can(monkeypatch):
+    import copy
+
+    import deskbuddy.can_discard as module
+
+    config, can = fixture()
+    original = copy.deepcopy(can)
+    fractions = []
+
+    def plan(arm, start, cfg, observed_can, proposal, deadline):
+        assert observed_can == original
+        fractions.append(cfg["_body_contact_fraction"])
+        if len(fractions) == 1:
+            raise ValueError("first contact posture unreachable")
+        return object(), dict(cfg, can_request={"can": observed_can})
+
+    monkeypatch.setattr(module, "_plan_can_cycle", plan)
+    _, cfg = module.plan_can_cycle(None, None, config, can)
+    assert fractions == [0.55, 0.45]
+    assert "_body_contact_fraction" not in cfg
+    assert cfg["can_request"]["can"] == original and can == original
+
+
+def test_imf_can_search_continues_past_three_unreachable_candidates(monkeypatch):
+    from types import SimpleNamespace
+
+    import deskbuddy.can_discard as module
+
+    config, can = fixture()
+    rows = [
+        dict(
+            geometric_valid=True,
+            offset_m=[0.033 * np.cos(a), 0.033 * np.sin(a), 0.12],
+            quaternion_wxyz=[0, 1, 0, 0],
+            opening_m=0.008,
+        )
+        for a in np.linspace(0, 2 * np.pi, 8, endpoint=False)
+    ]
+    monkeypatch.setattr(
+        "deskbuddy.learned.grasp_proposals.propose", lambda *a, **k: rows
+    )
+    monkeypatch.setattr(module, "jaw_center", lambda *a: np.array([0.3, 0, 0.2]))
+    calls = []
+
+    def plan(*args, **kwargs):
+        calls.append(kwargs["proposal"])
+        if len(calls) < 4:
+            raise ValueError("unreachable")
+        return SimpleNamespace(time_s=np.array([0.0, 1.0])), dict(can_request={})
+
+    monkeypatch.setattr(module, "plan_can_cycle", plan)
+    _, cfg = module.learned_can_cycle(None, None, config, can)
+    assert len(calls) == 4 and cfg["can_request"]["executable_candidates_checked"] == 4

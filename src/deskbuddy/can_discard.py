@@ -356,6 +356,37 @@ def unpack(value):
 
 
 def plan_can_cycle(arm, start, config, can, proposal=None, deadline=None):
+    if proposal is not None:
+        return _plan_can_cycle(arm, start, config, can, proposal, deadline)
+    budget = (
+        min(deadline, time.monotonic() + 20)
+        if deadline is not None
+        else time.monotonic() + 20
+    )
+    failures = []
+    # Keep the middle-body baseline first, then broaden contact height without
+    # relaxing joint limits, geometry, or the physical workspace.
+    for fraction in (0.55, 0.45, 0.65, 0.75):
+        if time.monotonic() > budget:
+            break
+        adjusted = dict(config, _body_contact_fraction=fraction)
+        try:
+            plan, cfg = _plan_can_cycle(arm, start, adjusted, can, None, budget)
+            # The contact-height search must not move the actual can base used
+            # by visual verification and carried-object collision geometry.
+            cfg["can_request"]["can"] = copy.deepcopy(can)
+            cfg.pop("_body_contact_fraction", None)
+            cfg["can_request"]["body_height_fraction"] = fraction
+            return plan, cfg
+        except ValueError as exc:
+            failures.append(str(exc))
+    raise ValueError(
+        "No checked body-grasp route: "
+        + (failures[-1] if failures else "planning budget")
+    )
+
+
+def _plan_can_cycle(arm, start, config, can, proposal=None, deadline=None):
     from .trajectory.joint_planner import JointSpace, plan_joint_route, timed_joint_plan
 
     cfg = copy.deepcopy(config)
@@ -389,7 +420,7 @@ def plan_can_cycle(arm, start, config, can, proposal=None, deadline=None):
             )
         )
     else:
-        center[2] += 0.55 * can["height_m"]
+        center[2] += config.get("_body_contact_fraction", 0.55) * can["height_m"]
     opened = opening_for_width(arm, opening)
     # Command a close well past the surface: a position servo only squeezes in
     # proportion to how far its goal is beyond contact (torque-limited).
@@ -425,8 +456,10 @@ def plan_can_cycle(arm, start, config, can, proposal=None, deadline=None):
     check_workspace(arm.fk(q), cfg, label="Can grasp tip")
     above_q = None
     pregrasp_failures = []
+    uncertainty = float(config.get("can_calibration_uncertainty_m", 0.003))
     for lift in sorted(
-        {max(0.02, min(0.05, config["hover_m"])), 0.04, 0.03, 0.02}, reverse=True
+        {max(0.02, min(0.05, config["hover_m"])) + 2 * uncertainty, 0.04, 0.03, 0.02},
+        reverse=True,
     ):
         above = center + [0, 0, lift]
         try:
@@ -580,6 +613,10 @@ def plan_can_cycle(arm, start, config, can, proposal=None, deadline=None):
         contact_percent=contact,
         drop_tip_m=drop.tolist(),
         jaw_mapping="nominal URDF; not measured force/contact",
+        calibration_uncertainty_m=uncertainty,
+        act_checkpoint=config.get("can_act_checkpoint")
+        if config.get("can_act_enabled")
+        else None,
         verification="not yet physically validated",
         maximum_approach_tilt_deg=max_tilt,
         grasp_center_m=center.tolist(),
@@ -630,15 +667,17 @@ def learned_can_cycle(arm, start, config, can, excluded_angles=()):
     feasible = []
     reasons = []
     deadline = time.monotonic() + 20
-    for row in rows[:3]:
+    checked = 0
+    for row in rows:
         if time.monotonic() >= deadline:
             break
+        checked += 1
         try:
             plan, cfg = plan_can_cycle(
                 arm, start, config, can, proposal=row, deadline=deadline
             )
             feasible.append((plan, cfg))
-            break  # First fully validated proposal; avoid three redundant whole-cycle plans.
+            break  # First validated route; try later directions when early ones fail.
         except ValueError as exc:
             reasons.append(str(exc))
     if not feasible:
@@ -649,7 +688,7 @@ def learned_can_cycle(arm, start, config, can, excluded_angles=()):
     plan, cfg = min(feasible, key=lambda item: item[0].time_s[-1])
     cfg["can_request"]["grasp_mode"] = "imf_rim"
     cfg["can_request"]["candidates_sampled"] = 32
-    cfg["can_request"]["executable_candidates_checked"] = len(feasible)
+    cfg["can_request"]["executable_candidates_checked"] = checked
     return plan, cfg
 
 
@@ -1026,7 +1065,12 @@ def execute_can(bus, selected, config, stopped, publish, read_live=None):
         ).tolist()
         _, job = plan_can_cycle(arm, observed(), cfg, can, proposal=proposal)
         updated = job["can_request"]
-        for key in ("grasp_mode", "grasp_method", "opening_detection"):
+        for key in (
+            "grasp_mode",
+            "grasp_method",
+            "opening_detection",
+            "act_checkpoint",
+        ):
             if key in request:
                 updated[key] = request[key]
         updated.setdefault("hole_readjustments", [])
@@ -1104,6 +1148,95 @@ def execute_can(bus, selected, config, stopped, publish, read_live=None):
                 continue
             return
 
+    def act_transit(index):
+        from .chunk_control import transit
+        from .learned.action_chunks import ChunkPolicy
+        from .trajectory.joint_planner import JointSpace
+
+        checkpoint = request.get("act_checkpoint")
+        if not checkpoint:
+            return False
+        policy = ChunkPolicy(checkpoint)
+        percent = request["open_percent"] if index == 0 else request["contact_percent"]
+        anchor = np.asarray(request["can"]["center_m"], float)
+        # Match the simulator's hand origin to the centre of its 40 mm pad.
+        frame_offset = np.array([0, 0, 0.020])
+
+        def position():
+            return jaw_center(arm, observed(), percent) - anchor - frame_offset
+
+        goal = (
+            jaw_center(arm, phases[index].joints_rad[-1], percent)
+            - anchor
+            - frame_offset
+        )
+
+        def checked_move(relative):
+            current = observed()
+            target = np.asarray(relative) + anchor + frame_offset
+            q = center_ik(arm, target, current, percent, max_tilt_deg=45)
+            space = JointSpace(arm, cfg, [], current)
+            path = np.linspace(
+                current,
+                q,
+                max(2, int(np.ceil(np.max(np.abs(q - current)) / np.deg2rad(1))) + 1),
+            )
+            if not space.path_free(path):
+                raise ValueError("ACT transit rejected by whole-arm validation")
+            if (
+                index == 3
+                and carried_can_clearance(
+                    arm, path, grasp_pose, request["can"], percent, cfg
+                )
+                < 0
+            ):
+                raise ValueError("ACT transit lacks held-can clearance")
+            run_joints(
+                path[1:],
+                dict(
+                    trajectory_method="ACT transit",
+                    obstacles_m=[],
+                    scene_revision=0,
+                    allow_object_collisions=False,
+                ),
+            )
+            return position()
+
+        context = dict(
+            opening_m=request["can"]["diameter_m"] + (0.006 if index == 0 else -0.001),
+            can_m=np.zeros(3),
+            diameter_m=request["can"]["diameter_m"],
+            height_m=request["can"]["height_m"],
+        )
+        contact_origin = (
+            jaw_center(arm, grasp_pose, percent) - anchor - frame_offset
+            if index == 3
+            else np.zeros(3)
+        )
+
+        def predict(sample):
+            if index == 3:
+                sample = dict(
+                    sample, can_m=np.asarray(sample["hand_m"]) - contact_origin
+                )
+            return policy(sample)
+
+        report = transit(
+            position,
+            predict,
+            checked_move,
+            stopped,
+            goal,
+            context,
+            phase=0 if index == 0 else 5,
+        )
+        publish(dict(act_transit=report))
+        if report.get("stopped"):
+            raise RuntimeError("Operator stopped ACT transit; hold retained")
+        if not report["complete"]:
+            publish(dict(phase="ACT fallback: numerical transit from measured pose"))
+        return report["complete"]
+
     def move(index):
         nonlocal grasp_pose
         from .trajectory.joint_planner import timed_joint_plan
@@ -1117,7 +1250,43 @@ def execute_can(bus, selected, config, stopped, publish, read_live=None):
             hole_insertion()
             grasp_pose = observed()
             return
+        act_done = False
+        if index in (0, 3) and request.get("act_checkpoint"):
+            try:
+                act_done = act_transit(index)
+            except (ValueError, OSError) as exc:
+                publish(dict(phase=f"ACT fallback: {exc}"))
         plan = phases[index]
+        if request.get("act_checkpoint") and index in (0, 3) and not act_done:
+            from .trajectory.joint_planner import plan_joint_route
+
+            plan = plan_joint_route(
+                arm,
+                observed(),
+                plan.target_m,
+                cfg,
+                [],
+                1,
+                0,
+                goal_pose=plan.joints_rad[-1],
+            )
+            if (
+                index == 3
+                and carried_can_clearance(
+                    arm,
+                    plan.joints_rad,
+                    grasp_pose,
+                    request["can"],
+                    request["contact_percent"],
+                    cfg,
+                )
+                < 0
+            ):
+                raise ValueError("ACT fallback route lacks held-can clearance")
+        if act_done:
+            if index == 0 and read_live is not None:
+                camera_guidance()
+            return
         plan = timed_joint_plan(
             arm,
             np.vstack([observed(), plan.joints_rad[1:]]),
@@ -1270,7 +1439,12 @@ def execute_can(bus, selected, config, stopped, publish, read_live=None):
             ).tolist()
         _, job = plan_can_cycle(arm, observed(), cfg, can, proposal=proposal)
         updated = job["can_request"]
-        for key in ("grasp_mode", "grasp_method", "opening_detection"):
+        for key in (
+            "grasp_mode",
+            "grasp_method",
+            "opening_detection",
+            "act_checkpoint",
+        ):
             if key in request:
                 updated[key] = request[key]
         updated["visual_servo"] = report
