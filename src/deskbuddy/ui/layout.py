@@ -277,20 +277,18 @@ def build(
     )
     if task_mode != "can_discard":
         grab_checkbox.pack(anchor="w", pady=(0, 6))
-    ControlButton(
-        sidebar,
-        text="Discard can" if task_mode == "can_discard" else "Grab keys",
-        command=on_grab_keys,
-    ).pack(fill="x", pady=(0, 8))
+    if task_mode != "can_discard":
+        ControlButton(sidebar, text="Grab keys", command=on_grab_keys).pack(
+            fill="x", pady=(0, 8)
+        )
     if task_mode == "can_discard":
         ControlButton(
             sidebar, text="Discard zone\ncalibration", command=on_discard_zone
         ).pack(fill="x", pady=(0, 8))
-    ControlButton(
-        sidebar,
-        text="iMF rim grasp" if task_mode == "can_discard" else "iMF grasp",
-        command=on_imf_grasp,
-    ).pack(fill="x", pady=(0, 8))
+    if task_mode != "can_discard":
+        ControlButton(sidebar, text="iMF grasp", command=on_imf_grasp).pack(
+            fill="x", pady=(0, 8)
+        )
     if task_mode == "can_discard":
         ControlButton(sidebar, text="Pour-hole grasp", command=on_hole_grasp).pack(
             fill="x", pady=(0, 8)
