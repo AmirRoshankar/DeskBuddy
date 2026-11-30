@@ -18,7 +18,7 @@ Can one-step Improved MeanFlow (iMF) propose useful collision-free paths? DeskBu
 
 **Separate precision approach from transit.** Short, checked feedback steps approach the can; a continuous, smoothed trajectory transports it to the discard zone. Numerical IK and whole-arm checks validate joint targets. Encoder feedback corrects tracking, and webcam alignment refines the final approach.
 
-The grasp locates the pour opening in RGB and places the jaws across the opening and lid edge. It closes, lifts, verifies pickup, transfers and releases; confirmed misses permit up to five attempts. This phase-specific hybrid improved observed approach behavior in live testing. The video demonstrates hardware performance; the percentages below are offline results.
+The grasp locates the pour opening in RGB and places the jaws across the opening and lid edge. It closes, lifts, verifies pickup, transfers, releases and returns Home; confirmed misses permit up to five attempts. This phase-specific hybrid improved observed approach behavior in live testing. The video demonstrates hardware performance; the percentages below are offline results.
 
 The UI combines two RGB views, auxiliary depth, an interactive 3D scene, planner comparisons, editable bounds and paired-camera calibration with live pose-diversity guidance.
 

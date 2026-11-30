@@ -755,6 +755,24 @@ def hole_can_cycle(arm, start, config, can, opening):
     return plan, cfg
 
 
+def return_home_after_discard(bus, arm, config, stopped, publish, read_scene=None):
+    """Continue the requested pour-hole task with Home after release succeeds."""
+    from .execute_reach import model_pose
+    from .homing import execute_home, plan_home
+    from .kinematics import JOINTS
+
+    if stopped():
+        raise RuntimeError("Can discarded; return Home stopped; hold retained")
+    current = model_pose(
+        bus.sync_read("Present_Position", list(JOINTS), num_retry=2), config
+    )
+    publish(dict(phase="Can released · returning Home"))
+    plan, home_config = plan_home(arm, current, config, [], 0)
+    if stopped():
+        raise RuntimeError("Can discarded; return Home stopped; hold retained")
+    return execute_home(bus, plan, home_config, stopped, publish, read_scene=read_scene)
+
+
 def run_transfer(move, grip, stopped, opened, closed):
     for operation, value in [
         ("grip", opened),
@@ -834,6 +852,7 @@ def execute_can(bus, selected, config, stopped, publish, read_live=None):
     from .kinematics import JOINTS, Arm
 
     request = config["can_request"]
+    return_home_requested = request.get("grasp_mode") == "hole"
     phases = [unpack(p) for p in request["phases"]]
     last = [selected, {}]
     transit_reports = []
@@ -1587,6 +1606,20 @@ def execute_can(bus, selected, config, stopped, publish, read_live=None):
         stopped,
         publish,
     )
+    if outcome.get("can_discard_completed") and return_home_requested:
+        try:
+            home_plan, home_result = return_home_after_discard(
+                bus, arm, cfg, stopped, publish, read_live
+            )
+        except (ValueError, RuntimeError, OSError) as exc:
+            raise RuntimeError(
+                f"Can discarded; return Home did not complete: {exc}"
+            ) from exc
+        last[0] = home_plan
+        last[1].update(
+            home_completed=bool(home_result.get("home_completed")),
+            home_return_report=home_result,
+        )
     last[1].update(
         outcome,
         drop_tip_m=request["drop_tip_m"],

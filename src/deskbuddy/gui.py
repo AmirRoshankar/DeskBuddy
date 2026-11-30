@@ -27,7 +27,7 @@ from .hardware_interlock import motion_disabled
 from .kinematics import Arm
 from .learned.solver import planner_status
 from .live_snapshot import publish
-from .overlays import draw_overlays
+from .overlays import draw_overlays, visible_hole
 from .planning import hover_bounds, plan_reach
 from .scene_map import SceneMap
 from .storage import save_plan
@@ -580,9 +580,14 @@ def run(config, live=False, robot_state=False, config_path=None):
         for info in (plan.planner_info or []) if plan is not None else []:
             proposal = (info.get("can_transfer") or {}).get("model_proposal") or {}
             if proposal.get("hole_center_m"):
-                return proposal["hole_center_m"]
+                return visible_hole(
+                    proposal["hole_center_m"], state.get("obstacle_boxes", [])
+                )
         opening = state.get("can_opening")
-        return None if opening is None else opening["center_m"]
+        return visible_hole(
+            None if opening is None else opening["center_m"],
+            state.get("obstacle_boxes", []),
+        )
 
     def scene_snapshot():
         from .can_discard import HOLE_TIP_DEPTH_M
@@ -598,7 +603,8 @@ def run(config, live=False, robot_state=False, config_path=None):
             None,
         )
         proposal = (transfer or {}).get("model_proposal") or {}
-        if proposal.get("hole_center_m"):
+        hole = current_hole()
+        if hole is not None and proposal.get("hole_center_m"):
             objective = dict(
                 point_m=proposal["hole_center_m"],
                 depth_m=proposal["hole_center_m"][2]
@@ -609,7 +615,7 @@ def run(config, live=False, robot_state=False, config_path=None):
                 ),
                 label="Pour hole · objective",
             )
-        elif state.get("can_opening") is not None:
+        elif hole is not None:
             objective = dict(
                 point_m=state["can_opening"]["center_m"],
                 depth_m=0.0,
@@ -1731,8 +1737,14 @@ def run(config, live=False, robot_state=False, config_path=None):
                 return
             if code == 0 and result and result.get("completed"):
                 if result.get("can_discard_completed"):
+                    state["can_opening"] = None
                     status.set(
-                        f"Can followed in RGB · {result.get('can_attempts', 1)} attempt(s) · release commanded in zone; drop unverified"
+                        f"Can discarded · {result.get('can_attempts', 1)} attempt(s)"
+                        + (
+                            " · Home reached"
+                            if result.get("home_completed")
+                            else " · release commanded in zone"
+                        )
                     )
                     state["motion_job"] = None
                     return
@@ -2538,6 +2550,16 @@ def run(config, live=False, robot_state=False, config_path=None):
                         )
                         if result is not None:
                             state["obstacle_boxes"], state["obstacle_report"] = result
+                            opening = state.get("can_opening")
+                            if (
+                                opening is not None
+                                and visible_hole(
+                                    opening["center_m"],
+                                    result[1].get("raw_obstacle_boxes", result[0]),
+                                )
+                                is None
+                            ):
+                                state["can_opening"] = None
                             existing = state.get("plan")
                             info = route_info(existing) if existing else None
                             if (

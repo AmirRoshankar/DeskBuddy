@@ -294,6 +294,28 @@ def draw_overlays(
     return check
 
 
+def visible_hole(hole, boxes):
+    """A lid marker belongs to a currently detected can, not a cached plan."""
+    if hole is None:
+        return None
+    point = np.asarray(hole, float)
+    if point.shape != (3,) or not np.isfinite(point).all():
+        return None
+    for box in boxes:
+        low = np.asarray(box["low_m"] if isinstance(box, dict) else box.low, float)
+        high = np.asarray(box["high_m"] if isinstance(box, dict) else box.high, float)
+        size = high - low
+        if not (0.08 < size[2] < 0.16 and max(size[:2]) < 0.09):
+            continue
+        if (
+            (point[:2] >= low[:2] - 0.01).all()
+            and (point[:2] <= high[:2] + 0.01).all()
+            and abs(point[2] - high[2]) <= 0.04
+        ):
+            return hole
+    return None
+
+
 def draw_can_estimates(image, project_point, boxes, hole=None):
     """Estimated can cylinders (body, real lid edge) and the pour hole.
 
@@ -327,6 +349,7 @@ def draw_can_estimates(image, project_point, boxes, hole=None):
         polyline(lid, "#e8eef3", 2)
         for index in (0, 8, 16, 24):
             polyline([bottom[index], top[index]], "#77cbe8", 1)
+    hole = visible_hole(hole, boxes)
     if hole is not None:
         point = np.asarray(hole, float)
         circle = np.c_[point[:2] + ring * 0.007, np.full(len(ring), point[2])]

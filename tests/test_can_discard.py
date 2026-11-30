@@ -369,6 +369,13 @@ def test_hole_grasp_checks_with_cameras_and_backs_out_to_readjust_a_miss(
     monkeypatch.setattr(
         "deskbuddy.gripper_control.ramp_gripper", lambda bus, percent, stopped: None
     )
+    home_grips = []
+
+    def home_grip(bus, percent, stopped, sleep):
+        home_grips.append(percent)
+        return dict(gripper_closed=True)
+
+    monkeypatch.setattr("deskbuddy.homing.ramp_gripper", home_grip)
     bus = SimpleNamespace(
         sync_read=lambda *args, **kwargs: dict(zip(JOINTS, np.rad2deg(actual[0])))
     )
@@ -376,6 +383,9 @@ def test_hole_grasp_checks_with_cameras_and_backs_out_to_readjust_a_miss(
         bus, selected, cfg, lambda: False, lambda report: None, read_live=lambda: {}
     )
     assert result["can_discard_completed"]
+    assert result["home_completed"]
+    assert home_grips == [0.0]
+    np.testing.assert_allclose(actual[0], np.deg2rad([0, -15, 30, 15, 0]))
     assert "hole retract" in methods
     assert methods.count("hole descent") >= 3
 
