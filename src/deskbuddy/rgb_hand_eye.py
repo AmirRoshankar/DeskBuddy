@@ -67,9 +67,12 @@ def fit_camera(records, size, intrinsics=None):
             "Jaw-tip poses are too similar; spread captures throughout the workspace"
         )
     fit = len(records) - HELD_OUT
-    spread = np.linalg.svd(base[:fit] - base[:fit].mean(0), compute_uv=False)
-    if spread[-1] < 0.012 or np.linalg.norm(np.ptp(base[:fit], axis=0)) < 0.10:
-        raise ValueError("Jaw-tip poses need more spread, including different heights")
+    from .calibration_coverage import coverage, direction_hint
+
+    if not coverage(base[:fit])["ready"]:
+        raise ValueError(
+            "Jaw-tip poses need more spread. " + direction_hint(base[:fit])
+        )
     width = size[0]
     if intrinsics is not None:
         k = np.array(

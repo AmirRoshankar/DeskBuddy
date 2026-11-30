@@ -23,3 +23,20 @@ def test_snapshot_write_and_locked_destination(tmp_path, monkeypatch):
     assert json.loads((tmp_path / "state.json").read_text()) == {"tick": 1}
     assert not list(tmp_path.glob("*.tmp"))
     assert not list(tmp_path.glob(".*.tmp"))
+
+
+def test_numpy_diagnostics_are_serializable(tmp_path):
+    report = dict(
+        valid=np.bool_(True),
+        score=np.float32(0.5),
+        count=np.int64(2),
+        point=np.array([1, 2]),
+    )
+    assert (
+        live_snapshot.publish(
+            tmp_path, np.zeros((2, 2, 3), np.uint8), np.ones((2, 2)), report
+        )
+        == {}
+    )
+    saved = json.loads((tmp_path / "state.json").read_text())
+    assert saved == dict(valid=True, score=0.5, count=2, point=[1, 2])

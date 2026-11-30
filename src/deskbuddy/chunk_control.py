@@ -3,7 +3,9 @@
 import numpy as np
 
 
-def transit(observe, predict, move, stopped, goal, context, phase, max_steps=80):
+def transit(
+    observe, predict, move, stopped, goal, context, phase, max_steps=80, step_limit=None
+):
     """Use fresh state every iteration and keep a validated fallback possible.
 
     Only free-space transit belongs here. Closing, insertion, pickup decisions
@@ -35,7 +37,10 @@ def transit(observe, predict, move, stopped, goal, context, phase, max_steps=80)
             raise ValueError("Invalid ACT transit output")
         delta = action[:3] - current
         length = float(np.linalg.norm(delta))
-        delta *= min(1, 0.008 / max(length, 1e-12), distance / max(length, 1e-12))
+        limit = 0.008 if step_limit is None else float(step_limit(distance))
+        if not np.isfinite(limit) or limit <= 0:
+            raise ValueError("Invalid transit step limit")
+        delta *= min(1, limit / max(length, 1e-12), distance / max(length, 1e-12))
         if delta @ (goal - current) <= 0 or length < 0.0001:
             return dict(
                 complete=False,

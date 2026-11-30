@@ -836,6 +836,7 @@ def execute_can(bus, selected, config, stopped, publish, read_live=None):
     request = config["can_request"]
     phases = [unpack(p) for p in request["phases"]]
     last = [selected, {}]
+    transit_reports = []
     cfg = copy.deepcopy(config)
     cfg.update(
         can_request=None,
@@ -1150,6 +1151,7 @@ def execute_can(bus, selected, config, stopped, publish, read_live=None):
 
     def act_transit(index):
         from .chunk_control import transit
+        from .continuous_transit import enabled_for_phase, travel_limit
         from .learned.action_chunks import ChunkPolicy
         from .trajectory.joint_planner import JointSpace
 
@@ -1162,8 +1164,13 @@ def execute_can(bus, selected, config, stopped, publish, read_live=None):
         # Match the simulator's hand origin to the centre of its 40 mm pad.
         frame_offset = np.array([0, 0, 0.020])
 
+        continuous = enabled_for_phase(cfg, index)
+        virtual = [observed()]
+        proposed_path = [virtual[0].copy()]
+
         def position():
-            return jaw_center(arm, observed(), percent) - anchor - frame_offset
+            q = virtual[0] if continuous else observed()
+            return jaw_center(arm, q, percent) - anchor - frame_offset
 
         goal = (
             jaw_center(arm, phases[index].joints_rad[-1], percent)
@@ -1172,7 +1179,7 @@ def execute_can(bus, selected, config, stopped, publish, read_live=None):
         )
 
         def checked_move(relative):
-            current = observed()
+            current = virtual[0] if continuous else observed()
             target = np.asarray(relative) + anchor + frame_offset
             q = center_ik(arm, target, current, percent, max_tilt_deg=45)
             space = JointSpace(arm, cfg, [], current)
@@ -1191,6 +1198,10 @@ def execute_can(bus, selected, config, stopped, publish, read_live=None):
                 < 0
             ):
                 raise ValueError("ACT transit lacks held-can clearance")
+            if continuous:
+                proposed_path.extend(path[1:].copy())
+                virtual[0] = q.copy()
+                return position()
             run_joints(
                 path[1:],
                 dict(
@@ -1229,6 +1240,78 @@ def execute_can(bus, selected, config, stopped, publish, read_live=None):
             goal,
             context,
             phase=0 if index == 0 else 5,
+            step_limit=travel_limit if continuous else None,
+        )
+        report["mode"] = (
+            "planned rollout + continuous encoder feedback"
+            if continuous
+            else "legacy stop-and-go"
+        )
+        report["rollout_complete"] = report["complete"]
+        if continuous:
+            for row in report["trace"]:
+                row["predicted_m"] = row.pop("achieved_m")
+        if continuous and report["complete"]:
+            from .continuous_transit import continuous_plan
+
+            if stopped():
+                raise RuntimeError("Operator stopped ACT transit; hold retained")
+            plan = continuous_plan(
+                arm,
+                proposed_path,
+                arm.fk(virtual[0]),
+                cfg,
+                dict(
+                    trajectory_method="ACT transit",
+                    obstacles_m=[],
+                    scene_revision=0,
+                    allow_object_collisions=False,
+                ),
+            )
+            if (
+                index == 3
+                and carried_can_clearance(
+                    arm, plan.joints_rad, grasp_pose, request["can"], percent, cfg
+                )
+                < 0
+            ):
+                raise ValueError("Smoothed ACT transit lacks held-can clearance")
+            publish(
+                dict(
+                    phase="Continuous can approach"
+                    if index == 0
+                    else "Continuous drop-off transit"
+                )
+            )
+            last[:] = execute_target(
+                bus, plan.target_m, cfg, stopped, publish, selected_plan=plan
+            )
+            report["physical_feedback"] = "encoders throughout one continuous reach"
+            physical_position = (
+                jaw_center(arm, observed(), percent) - anchor - frame_offset
+            )
+            report["physical_goal_error_m"] = float(
+                np.linalg.norm(physical_position - goal)
+            )
+            report["complete"] = report["physical_goal_error_m"] <= cfg.get(
+                "goal_tolerance_m", 0.01
+            )
+        transit_reports.append(
+            dict(
+                phase="approach" if index == 0 else "dropoff",
+                executor="ACT",
+                mode=report["mode"],
+                proposal_steps=len(report["trace"]),
+                rollout_complete=report["rollout_complete"],
+                stopped=report.get("stopped", False),
+                physical_goal_error_m=report.get("physical_goal_error_m"),
+                duration_s=last[1].get("duration_s")
+                if continuous and report["rollout_complete"]
+                else None,
+                scene_replans=last[1].get("scene_replans")
+                if continuous and report["rollout_complete"]
+                else None,
+            )
         )
         publish(dict(act_transit=report))
         if report.get("stopped"):
@@ -1238,6 +1321,8 @@ def execute_can(bus, selected, config, stopped, publish, read_live=None):
         return report["complete"]
 
     def move(index):
+        from .continuous_transit import enabled_for_phase
+
         nonlocal grasp_pose
         from .trajectory.joint_planner import timed_joint_plan
 
@@ -1287,16 +1372,54 @@ def execute_can(bus, selected, config, stopped, publish, read_live=None):
             if index == 0 and read_live is not None:
                 camera_guidance()
             return
-        plan = timed_joint_plan(
-            arm,
-            np.vstack([observed(), plan.joints_rad[1:]]),
-            plan.target_m,
-            cfg,
-            plan.planner_info[0],
-        )
+        if enabled_for_phase(cfg, index):
+            from .continuous_transit import continuous_plan
+
+            plan = continuous_plan(
+                arm,
+                np.vstack([observed(), plan.joints_rad[1:]]),
+                plan.target_m,
+                cfg,
+                plan.planner_info[0],
+            )
+            if (
+                index == 3
+                and carried_can_clearance(
+                    arm,
+                    plan.joints_rad,
+                    grasp_pose,
+                    request["can"],
+                    request["contact_percent"],
+                    cfg,
+                )
+                < 0
+            ):
+                raise ValueError("Smoothed transfer lacks held-can clearance")
+        else:
+            plan = timed_joint_plan(
+                arm,
+                np.vstack([observed(), plan.joints_rad[1:]]),
+                plan.target_m,
+                cfg,
+                plan.planner_info[0],
+            )
         last[:] = execute_target(
             bus, plan.target_m, cfg, stopped, publish, selected_plan=plan
         )
+        if index in (0, 3):
+            result = last[1]
+            transit_reports.append(
+                dict(
+                    phase="approach" if index == 0 else "dropoff",
+                    executor="trajectory",
+                    continuous=enabled_for_phase(cfg, index),
+                    duration_s=result.get("duration_s"),
+                    scene_replans=result.get("scene_replans"),
+                    settling_converged=(result.get("control_timing") or {}).get(
+                        "settling_converged"
+                    ),
+                )
+            )
         if index == 0 and read_live is not None:
             camera_guidance()
         if index == 1:
@@ -1468,6 +1591,7 @@ def execute_can(bus, selected, config, stopped, publish, read_live=None):
         outcome,
         drop_tip_m=request["drop_tip_m"],
         gripper_unchanged=False,
+        can_transit_reports=transit_reports,
         drop_verified=False,
     )
     return last

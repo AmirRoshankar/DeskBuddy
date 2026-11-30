@@ -10,7 +10,8 @@ from .hardware_interlock import disable_motion, enable_motion, motion_disabled
 
 
 class HoldControl:
-    def __init__(self, root, config, state, status, bar):
+    def __init__(self, root, config, state, status, bar, on_ready=lambda: None):
+        self.on_ready = on_ready
         self.root, self.config, self.state, self.status, self.bar = (
             root,
             config,
@@ -69,7 +70,14 @@ class HoldControl:
         try:
             report = job.finish()
             if job.process.returncode or not report or not report.get("released"):
-                raise ValueError("Motors did not confirm torque off")
+                detail = (
+                    read_process_log(job.directory / "stderr.log").strip().splitlines()
+                )
+                raise ValueError(
+                    detail[-1]
+                    if detail
+                    else "Release worker returned no torque confirmation"
+                )
             state["hold_pending_clear"] = False
             state["hold_enabling"] = False
             self.clearance_marker.unlink(missing_ok=True)
@@ -166,4 +174,9 @@ class HoldControl:
         state["hold_pending_clear"] = False
         self.clearance_marker.unlink(missing_ok=True)
         self.bar.grid_remove()
-        self.status.set("Enabled. Select a target, then Go.")
+        self.status.set(
+            "Ready · press Go."
+            if state.get("plan") is not None
+            else "Enabled. Select a target, then Go."
+        )
+        self.on_ready()

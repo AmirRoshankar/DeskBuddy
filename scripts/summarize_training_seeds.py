@@ -110,10 +110,10 @@ def main():
         "",
         "The spread is a sample standard deviation over three training runs, not a 95% confidence interval. The original five-planner table and iMF-minus-MF bootstrap remain separate: these new runs omit the retired MF training baseline. This supports repeatability on the proxy benchmark, not full-arm or hardware success.",
         "",
-        "All runs stay below 54 MB peak allocated CUDA tensor memory. Dataset and checkpoint fingerprints are recorded in [the structured results](results/training-seeds.json). See [reproduction commands](reproducibility.md#training-seed-study).",
+        "All runs stay below 54 MB peak allocated CUDA tensor memory. Dataset and checkpoint fingerprints are recorded in [the structured results](results/training-seeds.json). See [reproduction commands](../../README.md#reproduce).",
         "",
     ]
-    Path("docs/research/training-seeds.md").write_text(
+    Path("docs/research/training-seeds.txt").write_text(
         "\n".join(lines), encoding="utf-8"
     )
     print(json.dumps(summaries, indent=2))

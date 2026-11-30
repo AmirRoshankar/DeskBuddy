@@ -82,7 +82,7 @@ def render(source, pairs):
         "",
         "iMF is the strongest one-candidate neural result in this run. RRT solves all proxy problems. The harder full-arm experiment exposes a different limit: iMF solves 0/31 blocked cases. The next step is whole-body conditioning and online replanning, not assuming the proxy ranking transfers unchanged.",
         "",
-        "[Full model and training setup](trajectory-learning.md) · [Full-arm experiment](learning-grasps-and-generalization.md) · [Reproduction guide](reproducibility.md)",
+        "[Methods and reproduction](../../README.md)",
         "",
     ]
     return "\n".join(lines)
@@ -141,7 +141,7 @@ def main():
         )["paired_family_bootstrap"]
         output = args.output or ROOT / "docs/research"
     output.mkdir(parents=True, exist_ok=True)
-    (output / "planner-comparison.md").write_text(
+    (output / "planner-comparison.txt").write_text(
         render(source, pairs), encoding="utf-8"
     )
     result = dict(
@@ -162,7 +162,7 @@ def main():
     )
     json_output.parent.mkdir(parents=True, exist_ok=True)
     json_output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-    print(f"Saved {output / 'planner-comparison.md'}")
+    print(f"Saved {output / 'planner-comparison.txt'}")
 
 
 if __name__ == "__main__":

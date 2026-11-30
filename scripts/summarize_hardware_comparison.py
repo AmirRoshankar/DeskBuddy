@@ -72,7 +72,7 @@ def main():
         "[Detailed results](flowreach-hardware.json). Raw trial logs and camera snapshots remain local under `runs/hardware-comparison/2026-11-25/`.",
         "",
     ]
-    Path("docs/research/flowreach-hardware.md").write_text(
+    Path("docs/research/flowreach-hardware.txt").write_text(
         "\n".join(lines), encoding="utf-8"
     )
     print("\n".join(lines))

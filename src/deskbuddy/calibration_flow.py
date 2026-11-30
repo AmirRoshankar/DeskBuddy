@@ -29,6 +29,7 @@ class CalibrationFlow:
         self.stage = "release"
         self.pixels, self.paper = [], None
         self.webcam_fit, self.web_pixels, self.secondary = None, [], None
+        self.primary_fit = None
         self.bar.step(
             "1 / 4 · Clamp the base and support the arm so it cannot fall. Release hold to reposition it by hand. No reach will run.",
             "Arm supported — release hold",
@@ -39,7 +40,25 @@ class CalibrationFlow:
         self.stage = "capture"
         count = len(self.state.get("webcam_points", []))
         self.bar.step(
-            f"2 / 4 · Paired RGB arm points {count}/8. Close the jaws; hand-guide to distinct positions across the workspace at several heights. Hold still 1 s, then click the jaw-tip meeting point in both pop-out views. The last two points check the fit."
+            f"2 / 4 · Paired RGB arm points {count} (8 minimum). Follow the live spread guidance in the pop-out views; close the jaws, hold still 1 s, then click the same jaw-tip point in both views. Two check poses follow once coverage is ready."
+        )
+
+    def paired_assessment(self, primary, secondary):
+        """Keep both measured arm registrations; paper cannot replace the primary fit."""
+        from copy import deepcopy
+
+        self.primary_fit = deepcopy(primary)
+        checks = []
+        for name, fit in (("RealSense", primary), ("Webcam", secondary)):
+            error = max(fit["heldout_error_px"])
+            checks.append(
+                f"{name} check {error:.1f} px"
+                + ("" if fit["passed"] else " (estimate)")
+            )
+        self.bar.step(
+            " · ".join(checks),
+            "Use paired fits",
+            lambda: self.use_webcam_fit(secondary),
         )
 
     def webcam_assessment(self, fit):
@@ -219,7 +238,12 @@ class CalibrationFlow:
                     size,
                     self.config["table_z_m"],
                 )
-                self.config["T_base_camera"] = realsense.tolist()
+                if getattr(self, "primary_fit", None) is not None:
+                    # The direct arm observations constrain this pose more directly
+                    # than transferring a webcam pose through four paper corners.
+                    self.config["T_base_camera"] = self.primary_fit["T_base_camera"]
+                else:
+                    self.config["T_base_camera"] = realsense.tolist()
                 depth = None  # RGB only: the depth sensor is not used.
             self.paper = fit_paper(
                 self.pixels,

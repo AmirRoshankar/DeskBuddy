@@ -1,0 +1,12 @@
+{
+  "source_recording": "success_deskbuddy-20261130-012643.mp4",
+  "source_sha256": "88a63d563aedaa23d61f4f276a4d3a16fb0a4ca6cc4dd654f1c7195b78918824",
+  "source_duration_s": 233.7,
+  "playback_speed": 10,
+  "output_duration_s": 23.37,
+  "audio_streams": 0,
+  "video": "success.mp4",
+  "preview": "success-preview.gif",
+  "encoder": "H.264 / yuv420p",
+  "ffmpeg_version": "9.0.2-essentials_build-www.gyan.dev"
+}

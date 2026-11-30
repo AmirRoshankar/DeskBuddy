@@ -141,3 +141,40 @@ def test_release_verifies_all_six_motors_and_never_writes_position_goals():
     bus = Bus()
     assert supported_action(bus, load_config(), "release")["released"]
     assert bus.released
+
+
+def test_paired_arm_fit_is_not_replaced_by_paper_transfer(monkeypatch):
+    from types import SimpleNamespace
+
+    from deskbuddy import calibration_flow as module
+    from deskbuddy import rgb_hand_eye
+
+    flow = object.__new__(module.CalibrationFlow)
+    flow.config = dict(
+        T_base_camera=np.eye(4).tolist(), table_z_m=0, assume_level_table=True
+    )
+    flow.state = dict(frame=(None, None, dict(fx=600, fy=600, ppx=320, ppy=240)))
+    flow.bar = SimpleNamespace(step=lambda *a, **k: None)
+    transform = np.eye(4)
+    transform[0, 3] = 0.25
+    primary = dict(
+        T_base_camera=transform.tolist(), passed=True, heldout_error_px=[1, 2]
+    )
+    secondary = dict(image_size=[1280, 720], passed=True, heldout_error_px=[1, 1])
+    flow.paired_assessment(primary, secondary)
+    flow.webcam_fit = secondary
+    flow.web_pixels = [[0, 0]] * 4
+    flow.pixels = [[0, 0]] * 3
+    monkeypatch.setattr(
+        rgb_hand_eye, "register_from_paper", lambda *a: (np.eye(4), None, {})
+    )
+    seen = []
+
+    def paper(pixels, intrinsics, pose, depth, **kwargs):
+        seen.append(pose)
+        return dict(reprojection_error_px=[1, 1, 1, 1])
+
+    monkeypatch.setattr(module, "fit_paper", paper)
+    flow.capture_paper([0, 0])
+    assert flow.config["T_base_camera"] == transform.tolist()
+    assert seen == [transform.tolist()]

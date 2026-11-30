@@ -46,25 +46,12 @@ def main():
     pause = Path("runs/control/pause_robot")
     pause.parent.mkdir(parents=True, exist_ok=True)
     with pause.open("x") as stream:
-        stream.write(f"calibration {args.action}")
+        stream.write(f"calibration {args.action} {time.time_ns()}")
     bus = None
     try:
-        deadline = time.monotonic() + 8
-        while time.monotonic() < deadline:
-            try:
-                live = json.loads(Path("runs/live/state.json").read_text())
-                if (
-                    live.get("robot_io_paused")
-                    and time.time() - live["unix_time_s"] < 2
-                ):
-                    break
-            except (OSError, ValueError):
-                pass
-            time.sleep(0.1)
-        else:
-            raise RuntimeError(
-                "Viewer did not release serial port; no action performed"
-            )
+        from .port_handoff import wait_for_release
+
+        wait_for_release()
         from lerobot.robots.so_follower import SO101Follower, SO101FollowerConfig
 
         bus = SO101Follower(

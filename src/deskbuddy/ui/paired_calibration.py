@@ -10,14 +10,16 @@ from .viewport import CameraViewport
 
 
 class PairedCalibration:
-    def __init__(self, root, frames, capture_state, save_pair):
+    def __init__(self, root, frames, capture_state, save_pair, feedback=None):
+        self.feedback = feedback
+        self.guidance = ""
         self.frames, self.capture_state, self.save_pair = (
             frames,
             capture_state,
             save_pair,
         )
         self.window = tk.Toplevel(root)
-        self.window.title("Manual calibration - 8 tip pairs")
+        self.window.title("Guided arm calibration")
         self.window.geometry("1280x800")
         self.window.configure(bg=COLORS.canvas)
         self.window.resizable(True, True)
@@ -61,7 +63,9 @@ class PairedCalibration:
 
     def prompt(self):
         self.status.set(
-            f"Pose {self.count + 1}/8 - click the jaw tip in BOTH views. Keep the arm still between the two clicks. After each pair, hand-guide to a different position and height."
+            f"Pose {self.count + 1} · click the same jaw tip in BOTH views; keep the arm still. "
+            + getattr(self, "guidance", "")
+            + " Directions use robot-base axes, not camera-image directions."
         )
 
     def refresh(self):
@@ -71,6 +75,15 @@ class PairedCalibration:
             frames = self.frames()
             if frames is not None:
                 self.images = frames[:2]
+                if self.context is None and getattr(self, "feedback", None):
+                    try:
+                        current = self.capture_state()
+                        self.guidance = "Pose available. " + self.feedback(
+                            current["base_point_model_m"]
+                        )
+                    except (ValueError, RuntimeError) as exc:
+                        self.guidance = str(exc)
+                    self.prompt()
                 for i, label in enumerate(self.labels):
                     image = Image.fromarray(self.images[i])
                     if self.pixels[i] is not None:
@@ -109,16 +122,23 @@ class PairedCalibration:
                 )
             self.pixels[index] = list(pixel)
             if all(point is not None for point in self.pixels):
-                self.save_pair(self.pixels, self.context, self.images)
+                progress = self.save_pair(self.pixels, self.context, self.images)
                 self.count += 1
                 self.pixels, self.context = [None, None], None
-                if self.count == 8:
+                complete = (
+                    progress.get("complete", False)
+                    if isinstance(progress, dict)
+                    else self.count == 8
+                )
+                if isinstance(progress, dict):
+                    self.guidance = progress.get("message", "")
+                if complete:
                     self.close()
                     return
                 self.prompt()
             else:
                 self.status.set(
-                    f"Pose {self.count + 1}/8 - {self.count * 2 + 1}/16 clicks. Click the same jaw tip in the other view; keep the arm still."
+                    f"Pose {self.count + 1} · click the same jaw tip in the other view; keep the arm still."
                 )
         except (ValueError, RuntimeError) as exc:
             self.pixels, self.context = [None, None], None

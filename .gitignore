@@ -24,3 +24,7 @@ dist/
 .impeccable/
 .DS_Store
 Thumbs.db
+
+# Private configuration recovery and scratch imagery
+configs/*.before-*
+Claude outputs/

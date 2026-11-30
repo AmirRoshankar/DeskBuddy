@@ -1,120 +1,93 @@
 # DeskBuddy
 
-[![Tests](https://github.com/AmirRoshankar/DeskBuddy/actions/workflows/tests.yml/badge.svg)](https://github.com/AmirRoshankar/DeskBuddy/actions/workflows/tests.yml)
+[![Tests](https://github.com/AmirRoshankar/DeskBuddy/actions/workflows/tests.yml/badge.svg?branch=master)](https://github.com/AmirRoshankar/DeskBuddy/actions/workflows/tests.yml)
 ![Python](https://img.shields.io/badge/python-3.12%2B-blue)
 ![Robot](https://img.shields.io/badge/robot-SO--101-F46D67)
 
-**One-step flow matching for robot motion planning.**
+**One-step flow matching for robot motion planning, tested on a desktop arm.**
 
-DeskBuddy compares learned trajectory proposals with classical planning, then connects them to an SO-101 arm through vision, numerical IK and feedback control. The real-robot demo picks up a soda can, moves it to a selected discard area and releases it.
+Can one-step Improved MeanFlow (iMF) propose useful collision-free paths? DeskBuddy compares learned planners with RRT and connects vision, numerical IK and feedback control to an SO-101 can pickup-and-discard task.
 
 ## Demo
 
-[![SO-101 can pickup, transfer and discard](docs/assets/success-preview.gif)](https://raw.githubusercontent.com/AmirRoshankar/DeskBuddy/main/docs/assets/success.mp4)
+[![Can pickup, transfer and discard — latest successful run, 10× speed, no audio](docs/assets/success-preview.gif)](https://raw.githubusercontent.com/AmirRoshankar/DeskBuddy/master/docs/assets/success.mp4)
 
-- **Question:** can a one-step Improved MeanFlow planner propose collision-free paths fast enough for closed-loop use?
-- **Result:** on 500 held-out planning problems, iMF produced a valid path **86.2%** of the time versus **69.2%** for an MLP; on blocked direct routes, **72.7% versus 37.6%**. Four iMF candidates reached **97.6%**.
-- **Limit:** the harder full-arm experiment solved **0 of 31** blocked cases with iMF.
-- **Open problem:** incorporating new observations while a trajectory is already executing.
+[Watch the latest successful transfer](https://raw.githubusercontent.com/AmirRoshankar/DeskBuddy/master/docs/assets/success.mp4) · **10× speed · 23.37 seconds · no audio**. The complete 3:53.7 recording is accelerated without cuts.
 
-[Full physical demo · MP4 · 100 seconds](https://raw.githubusercontent.com/AmirRoshankar/DeskBuddy/main/docs/assets/success.mp4). The preview runs at 3x speed.
+## What improved the physical result
 
-## Main result
+**Separate precision approach from transit.** Short, checked feedback steps approach the can; a continuous, smoothed trajectory transports it to the discard zone. Numerical IK and whole-arm checks validate joint targets. Encoder feedback corrects tracking, and webcam alignment refines the final approach.
 
-![Held-out trajectories from the planner comparison](docs/assets/trajectory-learning.png)
+The grasp locates the pour opening in RGB and places the jaws across the opening and lid edge. It closes, lifts, verifies pickup, transfers and releases; confirmed misses permit up to five attempts. This phase-specific hybrid improved observed approach behavior in live testing. The video demonstrates hardware performance; the percentages below are offline results.
 
-| Planner | Valid path | Valid with direct route blocked | Median total planning, ms |
+The UI combines two RGB views, auxiliary depth, an interactive 3D scene, planner comparisons, editable bounds and paired-camera calibration with live pose-diversity guidance.
+
+## Planning results
+
+![Held-out planner trajectories](docs/assets/trajectory-learning.png)
+
+All methods use **500 held-out problems** from **20 layout families**, including **245 blocked direct routes**. Training/validation: 8,000/1,000 generated RRT paths. Validity checks every segment of a 32-point tool-proxy path against inflated 2D obstacles before fallback.
+
+| Planner | Valid path | Valid when direct route blocked | Median total planning, ms |
 | --- | ---: | ---: | ---: |
-| RRT-Connect | 100.0% | 100.0% | 1.18 |
-| MLP | 69.2% | 37.6% | 0.84 |
-| FM · 8 evaluations | 73.4% | 47.8% | 0.85 |
-| MF · 1 evaluation | 81.8% | 62.9% | 0.54 |
-| iMF · 1 evaluation | 86.2% | 72.7% | 0.53 |
+| RRT-Connect | 100.0% | 100.0% | 0.94 |
+| MLP | 69.2% | 37.6% | 0.71 |
+| FM · 8 evaluations | 73.4% | 47.8% | 1.06 |
+| MF · 1 evaluation | 81.8% | 62.9% | 0.63 |
+| iMF · 1 evaluation | 86.2% | 72.7% | 0.64 |
 
-These are tool-proxy paths: validity checks every segment against inflated 2D obstacles before fallback. All rows use the same 500 problems, including 245 blocked routes, from 20 held-out layout families. CPU timings include generation, checking and RRT fallback; they exclude perception and robot execution.
+Four iMF candidates reach **97.6%** valid paths. iMF exceeds MF by **4.4 percentage points**; the paired layout-family bootstrap gives a **95% interval of 2.8–6.2 pp** over 10,000 resamples. Three fresh training seeds give **85.3% ± 0.2 pp** for one-candidate iMF and **69.3% ± 0.8 pp** for MLP; ± denotes sample standard deviation.
 
-**Statistics:** iMF exceeded MF by **4.4 percentage points**, with a **95% layout-family bootstrap interval of 2.8–6.2** for the fixed checkpoints. In three fresh training runs, one-candidate iMF averaged **85.3% ± 0.2 pp**, versus **69.3% ± 0.8 pp** for MLP; four-candidate iMF averaged **97.7% ± 0.1 pp**. The ± values are sample standard deviations across seeds.
+Timings use one CPU thread and include generation, checking and RRT fallback, excluding perception and actuation. These proxy results are distinct from whole-arm planning: iMF solved 0/31 blocked cases in the harder joint-space experiment. [Benchmark records](docs/research/results/planner-comparison.json) · [Training-seed records](docs/research/results/training-seeds.json).
 
-[Full comparison](docs/research/planner-comparison.md) · [Three-seed study](docs/research/training-seeds.md) · [Model formulations](docs/research/model-formulation-audit.md)
+## Training and control
 
-## What I built
+**No human motion or grasp demonstrations.** Data comes from generated paths, procedural grasp geometry and MuJoCo simulation; object detection uses pretrained YOLO. MLP directly predicts paths; FM and iMF generate paths from noise conditioned on start, goal and obstacles. Numerical IK calculates joint angles.
 
-- **A robot that clears a can from the workspace.** Detection, grasping, pickup checks, transfer, discard and retries share one task pipeline.
-- **A way to compare learned and classical paths.** Direct, MLP, iMF and RRT previews use the same live scene; numerical IK and whole-arm checks connect proposals to the arm.
-- **A 3D view of what the robot thinks is there.** Select targets, drag workspace bounds and inspect the arm, objects and planned paths alongside both cameras.
-- **Corrections based on what the arm actually does.** Encoder feedback, Kalman state estimation and webcam tracking support bounded execution corrections. Local XY probes estimate an image Jacobian for fine alignment.
-- **Experiments that can be rerun without hardware.** Shared datasets, held-out families, training seeds and MuJoCo gravity/contact experiments separate geometric, simulation and physical results.
+Separate grasp experiments train iMF on 10,000 synthetic rim examples, and ACT on eight-action sequences from **1,500 randomized MuJoCo episodes**. Simulation includes gravity, friction, contact and varied can mass. In **100 held-out toy simulations**, ACT transit plus numerical refinement and scripted contact/release completed **92 transfers**, versus **4** for ACT alone and **100** for the scripted teacher. The simulator models the gripper and can, not the complete SO-101. [Simulation records](docs/research/results/act-can-summary.json).
 
-## How training and grasping work
+A separate physics-trained rim checkpoint completed 6/246 simulated pick-and-drops versus 3/246 for geometric training. These experiments guide development; they are separate from the RGB pour-hole procedure in the demo. Grasp phases, pickup verification, retry rules and release remain explicit control logic.
 
-- **Zero human demonstrations for motion and grasp training.** Training data comes from generated RRT paths, procedural grasp geometry and simulated contact outcomes. No recorded robot demonstrations or teleoperation trajectories are used. Object detection uses pretrained YOLO.
-- **Learning to plan.** MLP, FM and iMF train on the same RRT-generated paths, conditioned on start, goal and obstacles. MLP directly predicts a path; FM and iMF learn to turn noise into paths, with iMF targeting one network evaluation.
-- **Learning where to grasp.** The live iMF rim model trains on 10,000 synthetic can-grasp examples. Given can dimensions and an approach direction, it predicts an object-relative position, orientation and jaw opening. At runtime, it generates 32 candidates; geometry and reachability checks select an executable approach.
-- **Training with physics.** A separate experiment generates 32,000 MuJoCo gripper-and-can rollouts with gravity, friction, contact and varied can mass. Successful simulated grasps train another iMF checkpoint. The live rim action uses the geometry-trained checkpoint; the physics-trained version is evaluated separately.
-- **Programmed execution.** Numerical IK, whole-arm planning and feedback control turn grasp proposals into approach, close, lift, transfer and release motions. Can dimensions, rim corrections, gripper commands, visual pickup checks and up to five attempts are explicit control logic. Body and pour-hole grasp modes use geometric rules.
+## Hardware
 
-[Grasp model and training](docs/guides/can-rim-grasp-training.md) · [Physics experiments](docs/guides/can-physics-and-retries.md) · [Planner formulations](docs/research/model-formulation-audit.md)
+![Desktop setup](docs/assets/setup-photo.webp)
 
-**Action chunking and sim-to-real:** an experimental state-based ACT learns eight-action sequences from randomized MuJoCo can transfers. The hybrid controller combines learned transit with numerical refinement, visual alignment and explicit grasp/release phases. Live RGB paper tracking maintains small camera-pose corrections. [Training, evaluation and setup improvements](docs/research/act-and-sim-to-real.md).
+SO-101 with STS3215 servos; Logitech Brio webcam above the monitor; RealSense D435 on the left mount; marked A4 workspace. The discard zone is selected in the UI. RGB drives detection and alignment; depth provides auxiliary scene geometry.
 
-**Automatic camera calibration:** one action detects the marked A4 sheet and two known-height columns, aligns both RGB cameras and updates the metric 3D view. [Setup and scope](docs/guides/automatic-camera-calibration.md).
+Align the cameras to the marked paper and known-height references. **Recalibrate** then captures matching jaw-tip points across varied poses, with live spread guidance and two check poses. Accept the paired fits. **Select tip** only starts feature tracking.
 
-## Setup
+## Run
 
-![DeskBuddy physical setup](docs/assets/setup-photo.webp)
-
-**Photo key:** SO-101 arm in the foreground; Logitech Brio above the monitor; RealSense D435 on the left mount; A4 workspace with blue reference marks around the can. The discard zone is selected in the UI rather than marked on the desk.
-
-## Reproduce the main result
-
-After installing the project with `python -m pip install -e ".[flow]"`:
-
-```bash
-python scripts/build_planner_comparison.py --reproduce
-```
-
-Downloads checksummed checkpoints and synthetic data when needed, reruns the 500-condition CPU benchmark, and rebuilds the table and bootstrap in `runs/deskbuddy/reproduction/`. No cameras or motors are used. [Inputs, versions and training commands](docs/research/reproducibility.md).
-
-## Run the app
+Python 3.12+. Windows-first hardware UI; Linux offline experiments and Tk preview. CI covers Ubuntu and Windows; macOS is untested.
 
 ```bash
 python -m venv .venv
-# Activate .venv, then:
+# Activate the environment, then:
 python -m pip install -e ".[dev]"
 python -m deskbuddy demo --headless --output runs/offline
 python -m deskbuddy demo
 ```
 
-**Windows** is the primary hardware UI platform; double-click **Start DeskBuddy.cmd** after local setup. **Linux** supports offline experiments and the Tk desktop preview; CI runs under Xvfb. Camera drivers and hardware setup are documented separately. Python 3.12+ is required. macOS has not been tested.
+For hardware, install `.[camera,robot,perception]`, configure a private `configs/local.json` from [the example](configs/local.example.json), then double-click **Start DeskBuddy.cmd**. Optional extras: `[flow,viz]` for learning and plots; `[simulation]` for MuJoCo.
 
-Optional extras: `[flow,viz]` for learning/plots, `[simulation]` for MuJoCo, and `[camera,robot,perception]` for hardware. See [installation](docs/guides/installation.md).
+The can approach defaults to the incremental executor (`can_continuous_approach: false`); transport uses `can_continuous_transit: true`. To restore incremental execution for both, run `python -m deskbuddy.continuous_transit --legacy` and restart the UI. Local calibration, recordings and weights stay out of Git.
 
-**Hardware:** clamp the base, keep the workspace clear and support the arm before pressing Disable, which releases torque.
+Clamp the base, keep the workspace clear and support the arm before **Disable**, which releases torque. **Stop** interrupts motion while retaining hold; **Enable** holds the current pose.
 
-## Open problems
-
-- **Plans go stale when objects move.** Scene relocation handling and [continuous-replanning tests](tests/test_continuous_replan.py) are in place; incorporating new evidence smoothly, rather than repeatedly restarting, remains the research goal.
-- **Whole-arm constraints change the problem.** iMF solved 0/31 blocked cases in the joint-space experiment. Conditioning on body geometry and improving difficult-route coverage are next steps.
-- **Grasp simulation still has a transfer gap.** The physics-trained checkpoint completed 6/246 simulated pick-and-drops versus 3/246 for the geometric checkpoint. Better contact models and outcome feedback are needed.
-- **Pickup verification has no force sensor.** Visual evidence can be ambiguous under occlusion, can rotation or reflections.
-
-## References and learning resources
-
-[MeanFlow](https://arxiv.org/abs/2505.13447) · [Improved MeanFlow](https://arxiv.org/abs/2512.02012) · [Adaptive Mean Flow](https://arxiv.org/abs/2610.06089) · [Lie-group MeanFlow grasping](https://arxiv.org/abs/2608.26076) · [SORT](https://arxiv.org/abs/1602.00763) · [YOLOE](https://arxiv.org/abs/2503.07465) · [OMPL](https://ompl.kavrakilab.org/) · [LeRobot](https://github.com/huggingface/lerobot) · [MuJoCo](https://github.com/google-deepmind/mujoco) · [MIT 6.8210](https://underactuated.csail.mit.edu/)
-
-[How these resources relate to the code](docs/research/references.md) · [Documentation](docs/README.md) · [Development guide](docs/MAINTAINER.md)
-
-## Development
+## Reproduce
 
 ```bash
 python -m pip install -e ".[dev,flow,simulation]" opencv-python
+python scripts/build_planner_comparison.py --reproduce
 python -m ruff check src tests scripts
 python -m ruff format --check src tests scripts
 python -m pytest -q
 ```
 
-Offline checks run on Ubuntu and Windows. Local calibration, datasets and checkpoints stay in ignored folders; public reproducibility artifacts are distributed as checksummed release assets.
+Reproduction downloads checksummed checkpoints/data and reruns the CPU benchmark and bootstrap under `runs/deskbuddy/reproduction/`, without hardware access. Sampling seed: 1729; training seeds: 20261125–20261127. [Artifact manifest](models/manifest.json).
 
-## License
+## References
 
-[Apache-2.0](LICENSE). Models and optional dependencies retain their respective terms; see [third-party notices](THIRD_PARTY_NOTICES.md).
+[MeanFlow](https://arxiv.org/abs/2505.13447) · [Improved MeanFlow](https://arxiv.org/abs/2512.02012) · [ACT](https://tonyzhaozh.github.io/aloha/) · [LeRobot](https://github.com/huggingface/lerobot) · [MuJoCo](https://github.com/google-deepmind/mujoco) · [YOLOE](https://arxiv.org/abs/2503.07465) · [SORT](https://arxiv.org/abs/1602.00763) · [OMPL](https://ompl.kavrakilab.org/) · [MIT Underactuated Robotics](https://underactuated.csail.mit.edu/)
+
+[Apache-2.0](LICENSE). Third-party model and dependency terms are retained in [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).

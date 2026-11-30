@@ -129,6 +129,7 @@ def run(config, live=False, robot_state=False, config_path=None):
         on_recalibrate=lambda: recalibrate(),
         on_auto_calibrate=lambda: start_auto_calibration(),
         on_select_tip=lambda: select_tip_feature(),
+        on_confirm_clear=lambda: hold_control.finish(),
         hover_m=config["hover_m"],
         on_hover=lambda value: change_hover(value),
         planner_mode=config.get("planner_mode", "numerical"),
@@ -1176,11 +1177,20 @@ def run(config, live=False, robot_state=False, config_path=None):
     calibration_flow.bar.on_cancel = cancel_recalibration
     from .hold_control import HoldControl
 
-    hold_control = HoldControl(root, config, state, status, calibration_flow.bar)
+    def hold_ready():
+        if state.get("plan") is not None and not state.get("selection_executed"):
+            go_button.configure(state="normal")
+
+    hold_control = HoldControl(
+        root, config, state, status, calibration_flow.bar, on_ready=hold_ready
+    )
 
     def open_manual_rgb_capture():
+        from .calibration_coverage import CaptureGuide
         from .calibration_session import write_json
         from .rgb_hand_eye import fit_camera
+
+        guide = CaptureGuide()
         from .ui.paired_calibration import PairedCalibration
 
         def frames():
@@ -1207,11 +1217,7 @@ def run(config, live=False, robot_state=False, config_path=None):
                 raise ValueError("Hold the arm still for one second")
             q_sample = np.array(motor["q_model_rad"])
             base = arm.fk(q_sample)
-            if any(
-                np.linalg.norm(base - np.asarray(r["base_point_model_m"])) < 0.025
-                for r in state["webcam_points"]
-            ):
-                raise ValueError("Move the tip at least 2.5 cm from earlier poses")
+            guide.check(base)
             return dict(
                 q_model_rad=q_sample.tolist(),
                 base_point_model_m=base.tolist(),
@@ -1240,11 +1246,27 @@ def run(config, live=False, robot_state=False, config_path=None):
                 dict(primary=primary_records, secondary=state["webcam_points"]),
             )
             count = len(primary_records)
-            status.set(f"Manual calibration: {count}/8 pairs ({count * 2}/16 clicks)")
-            if count == 8:
+            status.set(
+                f"Manual calibration: {count} pairs captured ({count * 2} clicks)"
+            )
+            progress = guide.record(context["base_point_model_m"])
+            if progress["complete"]:
                 try:
                     fits = [
-                        fit_camera(rows, record["image_size"])
+                        fit_camera(
+                            rows,
+                            record["image_size"],
+                            intrinsics={
+                                key: (
+                                    state["frame"][2][key]
+                                    if isinstance(state["frame"][2], dict)
+                                    else getattr(state["frame"][2], key)
+                                )
+                                for key in ("fx", "fy", "ppx", "ppy")
+                            }
+                            if record["view"] == "realsense"
+                            else None,
+                        )
                         for rows, record in (
                             (primary_records, records[0]),
                             (state["webcam_points"], records[1]),
@@ -1256,24 +1278,25 @@ def run(config, live=False, robot_state=False, config_path=None):
                         directory / "paired_rgb_fits.json",
                         dict(primary=fits[0], secondary=fits[1]),
                     )
-                    calibration_flow.webcam_assessment(fits[1])
+                    calibration_flow.paired_assessment(fits[0], fits[1])
                     status.set(
-                        "8 RGB tip pairs captured; camera fit results ready for review."
+                        f"{count} RGB tip pairs captured; camera fit results ready for review."
                     )
                 except ValueError as exc:
-                    calibration_flow.bar.step(
-                        f"Paired camera fit needs new points: {exc}",
-                        "Restart arm points",
-                        recalibrate,
-                    )
-                    status.set(f"8 pairs captured; fit failed: {exc}")
+                    guide.fit_count = None
+                    message = f"Fit needs another pose: {exc}. " + guide.feedback()
+                    status.set(message)
+                    return dict(complete=False, message=message)
+            else:
+                status.set(progress["message"])
+            return progress
 
         if frames() is None:
             status.set("Connect both cameras before paired manual calibration.")
             return
         state["webcam_points"] = []
         state["manual_rgb_window"] = PairedCalibration(
-            root, frames, capture_state, save_pair
+            root, frames, capture_state, save_pair, feedback=guide.feedback
         )
 
     calibration_flow.on_manual_capture = open_manual_rgb_capture
@@ -1780,6 +1803,9 @@ def run(config, live=False, robot_state=False, config_path=None):
             root.destroy()
 
     def go():
+        if state.get("hold_pending_clear"):
+            status.set("Confirm Hands clear in the left sidebar, then press Go.")
+            return
         if (
             state.get("automatic_cameras") is not None
             and state["automatic_cameras"].active
@@ -2104,7 +2130,7 @@ def run(config, live=False, robot_state=False, config_path=None):
             if motion_disabled():
                 suffix = "Disabled: preview only. Enable allows new commands."
             elif state.get("hold_pending_clear", False):
-                suffix = "Hold on: confirm support and hands clear below."
+                suffix = "Hold enabled · remove support, then click Hands clear in the left sidebar."
             elif state.get("comparison_open") or (
                 config["trajectory_method"] == "direct"
                 and state.get("obstacle_boxes")
@@ -2414,6 +2440,18 @@ def run(config, live=False, robot_state=False, config_path=None):
         except (ValueError, RuntimeError, OSError) as exc:
             status.set(f"Rejected: {exc}")
 
+    def service_motor_port():
+        from .port_handoff import acknowledge
+
+        try:
+            acknowledge(passive, state)
+        except (OSError, RuntimeError, ValueError) as exc:
+            state["motor_error"] = f"Motor port handoff: {exc}"
+        finally:
+            root.after(50, service_motor_port)
+
+    root.after(0, service_motor_port)
+
     def refresh():
         if camera:
             if (live_dir / "stop").exists():
@@ -2447,20 +2485,6 @@ def run(config, live=False, robot_state=False, config_path=None):
                                 "Webcam tip tracking lost. Select tip again; no colour-based replacement was chosen."
                             )
                 update_live_alignment()
-                if passive:
-                    paused = Path("runs/control/pause_robot").exists()
-                    if paused and not state["robot_io_paused"]:
-                        passive.close()
-                        state["robot_io_paused"] = True
-                        state["motor"] = None
-                        state["history"] = []
-                        torque_status.set(
-                            "Motor port handed to the motion controller. Camera remains live. Stop motion retains hold."
-                        )
-                    elif not paused and state["robot_io_paused"]:
-                        passive.resume()
-                        state["robot_io_paused"] = False
-                        state["last_state_read"] = 0.0
                 state["depth_history"] = (state["depth_history"] + [state["frame"][1]])[
                     -5:
                 ]
@@ -2980,6 +3004,11 @@ def run(config, live=False, robot_state=False, config_path=None):
                             f"Holding offset {maximum:.1f}° · tracking stop {TRACKING_LIMIT_DEG:.0f}° · "
                             f"{config['control_hz']:g} Hz requested"
                         )
+                    dashboard.confirm_clear.configure(
+                        state="normal"
+                        if state.get("hold_pending_clear")
+                        else "disabled"
+                    )
                     dashboard.disable.configure(
                         text="Releasing…"
                         if state.get("release_pending")
@@ -3075,7 +3104,7 @@ def run(config, live=False, robot_state=False, config_path=None):
                                 live_dir / "scene_points_base_m.npy", cloud.getvalue()
                             )
                             state["last_cloud_save"] = time.monotonic()
-                    except OSError as exc:
+                    except (OSError, TypeError, ValueError) as exc:
                         state["snapshot_errors"] = {"diagnostics": str(exc)}
                     finally:
                         # Diagnostics failures never invalidate the live frame or stop capture.

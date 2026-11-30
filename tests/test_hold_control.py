@@ -104,3 +104,38 @@ def test_disable_releases_only_after_motion_worker_finished_and_confirms_all_mot
     flow.poll_release()
     assert calls == ["release"] and not state["release_pending"]
     assert "six motors released" in status.value
+
+
+def test_release_reports_worker_error_instead_of_claiming_motor_verification(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    flow, state, status, _ = fixture()
+    (tmp_path / "stderr.log").write_text(
+        "RuntimeError: Viewer did not release serial port; no action performed"
+    )
+    state["calibration_job"] = SimpleNamespace(
+        directory=tmp_path,
+        process=SimpleNamespace(poll=lambda: 1, returncode=1),
+        finish=lambda: None,
+    )
+    flow.poll_release()
+    assert "Viewer did not release serial port" in status.value
+    assert "Motors did not confirm" not in status.value
+
+
+def test_hands_clear_restores_ready_preview_without_starting_motion(
+    tmp_path, monkeypatch
+):
+    monkeypatch.chdir(tmp_path)
+    from deskbuddy.hardware_interlock import enable_motion
+
+    enable_motion()
+    flow, state, status, bar = fixture()
+    state["motor"]["torque_enabled"] = {j: 1 for j in JOINTS}
+    state["hold_pending_clear"] = True
+    ready = []
+    flow.on_ready = lambda: ready.append(True)
+    flow.finish()
+    assert ready == [True] and not state["hold_pending_clear"]
+    assert "press Go" in status.value

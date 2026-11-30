@@ -10,6 +10,15 @@ import numpy as np
 from PIL import Image
 
 
+def json_value(value):
+    """Convert numerical diagnostics without losing booleans or arrays."""
+    if isinstance(value, np.ndarray):
+        return value.tolist()
+    if isinstance(value, np.generic):
+        return value.item()
+    raise TypeError(f"Unsupported diagnostic value: {type(value).__name__}")
+
+
 def atomic_bytes(path, data):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -39,7 +48,9 @@ def publish(directory, rgb, depth, report):
     payloads = {
         "rgb.png": png.getvalue(),
         "depth_m.npy": array.getvalue(),
-        "state.json": (json.dumps(report, indent=2) + "\n").encode("utf-8"),
+        "state.json": (json.dumps(report, indent=2, default=json_value) + "\n").encode(
+            "utf-8"
+        ),
     }
     errors = {}
     for name, payload in payloads.items():

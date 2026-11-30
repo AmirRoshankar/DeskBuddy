@@ -31,6 +31,7 @@ class Dashboard:
     webcam: tk.Label | None = None
     path_status: dict | None = None
     record: tk.Button | None = None
+    confirm_clear: tk.Button | None = None
 
 
 def build(
@@ -41,6 +42,7 @@ def build(
     calibration_mode,
     on_go,
     on_stop,
+    on_confirm_clear=lambda: None,
     on_recalibrate,
     on_auto_calibrate=lambda: None,
     on_select_tip=lambda: None,
@@ -185,6 +187,10 @@ def build(
             command=command,
             state="normal" if controls else "disabled",
         ).pack(fill="x", pady=(0, 8))
+    confirm_clear = ControlButton(
+        sidebar, text="Hands clear", command=on_confirm_clear, state="disabled"
+    )
+    confirm_clear.pack(fill="x", pady=(0, 8))
     if not controls:
         tk.Label(sidebar, text="Arm offline", fg=COLORS.muted, font=FONT_SMALL).pack(
             anchor="w", pady=(0, 6)
@@ -449,4 +455,5 @@ def build(
         webcam,
         path_status,
         record_button,
+        confirm_clear,
     )

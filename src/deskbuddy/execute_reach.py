@@ -543,22 +543,9 @@ def main():
             pass
 
     try:
-        deadline = time.monotonic() + 8
-        while time.monotonic() < deadline:
-            try:
-                live = json.loads(Path("runs/live/state.json").read_text())
-                if (
-                    live.get("robot_io_paused")
-                    and time.time() - live["unix_time_s"] < 2
-                ):
-                    break
-            except (OSError, ValueError):
-                pass
-            time.sleep(0.1)
-        else:
-            raise RuntimeError(
-                "Viewer did not release the motor port; no motion started"
-            )
+        from .port_handoff import wait_for_release
+
+        wait_for_release()
         from lerobot.robots.so_follower import SO101Follower, SO101FollowerConfig
 
         robot = SO101Follower(

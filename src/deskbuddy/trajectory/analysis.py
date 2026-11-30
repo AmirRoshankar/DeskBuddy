@@ -162,10 +162,10 @@ def main():
         "Training refuses to overwrite checkpoints: use a new output directory for a new run. [Structured metrics](trajectory-learning.json) include all timing components and checkpoint steps.",
         "",
     ]
-    Path("docs/research/trajectory-learning.md").write_text(
+    Path("docs/research/trajectory-learning.txt").write_text(
         "\n".join(lines), encoding="utf-8"
     )
-    print("Exported docs/research/trajectory-learning.md, .json and .png")
+    print("Exported docs/research/trajectory-learning.txt, .json and .png")
 
 
 if __name__ == "__main__":
