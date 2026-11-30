@@ -12,7 +12,7 @@ Can one-step Improved MeanFlow (iMF) propose useful collision-free paths? DeskBu
 
 [![Can pickup, transfer and discard — latest successful run, 10× speed, no audio](docs/assets/success-preview.gif)](https://raw.githubusercontent.com/AmirRoshankar/DeskBuddy/master/docs/assets/success.mp4)
 
-[Watch the latest successful transfer](https://raw.githubusercontent.com/AmirRoshankar/DeskBuddy/master/docs/assets/success.mp4) · **10× speed · 23.37 seconds · no audio**. The complete 3:53.7 recording is accelerated without cuts.
+[Watch the latest successful transfer](https://raw.githubusercontent.com/AmirRoshankar/DeskBuddy/master/docs/assets/success.mp4) · **10× speed · 23.37 seconds**. The complete 3:53.7 recording is accelerated without cuts.
 
 ## What improved the physical result
 
