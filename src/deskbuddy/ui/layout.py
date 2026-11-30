@@ -78,7 +78,7 @@ def build(
     root.geometry(
         f"{min(1400, root.winfo_screenwidth() - 64)}x{min(920, root.winfo_screenheight() - 96)}"
     )
-    root.grid_columnconfigure(0, minsize=168)
+    root.grid_columnconfigure(0, minsize=176)
     root.grid_columnconfigure(1, weight=3, minsize=420)
     root.grid_columnconfigure(2, weight=1, minsize=310)
     root.grid_rowconfigure(2, weight=4, minsize=360)
@@ -142,9 +142,53 @@ def build(
         font=FONT_SMALL,
         anchor="e",
     ).pack(side="right")
-    sidebar = tk.Frame(root, width=152)
-    sidebar.grid(row=2, column=0, rowspan=2, sticky="ns", padx=8, pady=(0, 8))
-    sidebar.pack_propagate(False)
+    sidebar_shell = tk.Frame(root, width=160)
+    sidebar_shell.grid(row=2, column=0, rowspan=2, sticky="ns", padx=8, pady=(0, 8))
+    sidebar_canvas = tk.Canvas(sidebar_shell, width=152, highlightthickness=0, bd=0)
+    sidebar_scroll = tk.Scrollbar(
+        sidebar_shell, orient="vertical", width=8, command=sidebar_canvas.yview
+    )
+    sidebar_canvas.configure(yscrollcommand=sidebar_scroll.set)
+    sidebar_canvas.pack(side="left", fill="both", expand=True)
+    sidebar_scroll.pack(side="right", fill="y")
+    sidebar = tk.Frame(sidebar_canvas, width=152)
+    sidebar_window = sidebar_canvas.create_window((0, 0), window=sidebar, anchor="nw")
+    sidebar.bind(
+        "<Configure>",
+        lambda event: sidebar_canvas.configure(scrollregion=sidebar_canvas.bbox("all")),
+    )
+    sidebar_canvas.bind(
+        "<Configure>",
+        lambda event: sidebar_canvas.itemconfigure(sidebar_window, width=event.width),
+    )
+
+    def scroll_sidebar(event):
+        sidebar_canvas.yview_scroll(
+            (-1 if event.delta > 0 else 1 if event.delta < 0 else 0), "units"
+        )
+        return "break"
+
+    def bind_sidebar_scroll():
+        def bind_tree(widget):
+            widget.bind("<MouseWheel>", scroll_sidebar, add="+")
+            for child in widget.winfo_children():
+                bind_tree(child)
+
+        bind_tree(sidebar_shell)
+
+    root.after_idle(bind_sidebar_scroll)
+    # Keep the controls discoverable even when startup has no arm feedback.
+    for text, command in (("Home", on_home), ("Set home", on_set_home)):
+        ControlButton(
+            sidebar,
+            text=text,
+            command=command,
+            state="normal" if controls else "disabled",
+        ).pack(fill="x", pady=(0, 8))
+    if not controls:
+        tk.Label(sidebar, text="Arm offline", fg=COLORS.muted, font=FONT_SMALL).pack(
+            anchor="w", pady=(0, 6)
+        )
     tk.Label(sidebar, text="Planner", font=FONT_SMALL, fg=COLORS.muted).pack(anchor="w")
     methods = {
         "Direct": "direct",
@@ -260,11 +304,6 @@ def build(
                 selectcolor=COLORS.raised,
                 highlightthickness=0,
             ).pack(anchor="w", pady=(0, 6))
-    if controls:
-        ControlButton(sidebar, text="Home", command=on_home).pack(fill="x", pady=(0, 8))
-        ControlButton(sidebar, text="Set home", command=on_set_home).pack(
-            fill="x", pady=(0, 8)
-        )
     record_button = ControlButton(sidebar, text="● Record", command=on_record)
     record_button.pack(fill="x", pady=(0, 8))
     from ..trajectory.path_overlays import COLORS as PATH_COLORS
