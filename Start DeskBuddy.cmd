@@ -9,4 +9,9 @@ if not exist "%DESKBUDDY_PYTHON%" (
   exit /b 1
 )
 "%DESKBUDDY_PYTHON%" -X utf8 -u -m deskbuddy.desktop_launcher
-if errorlevel 1 pause
+set "DESKBUDDY_EXIT=%ERRORLEVEL%"
+if not "%DESKBUDDY_EXIT%"=="0" (
+  echo Startup failed. Details: runs\live\startup.log
+  pause
+)
+exit /b %DESKBUDDY_EXIT%

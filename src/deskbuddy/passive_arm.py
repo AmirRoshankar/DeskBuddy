@@ -82,3 +82,14 @@ class PassiveArm:
     def close(self):
         if self.bus.is_connected:
             self.bus.disconnect(disable_torque=False)
+
+
+def optional_monitor(config, requested=True):
+    """An unavailable arm must not prevent camera-only calibration."""
+    if not requested:
+        return None, None
+    try:
+        return PassiveArm(config), None
+    except (ValueError, RuntimeError, OSError, ImportError) as exc:
+        # PassiveArm cleans up a partially connected bus without torque writes.
+        return None, str(exc)

@@ -82,15 +82,16 @@ def run(config, live=False, robot_state=False, config_path=None):
         from .latest_camera import LatestFrameCamera
 
         camera = LatestFrameCamera(RealSense(config["camera_serial"]))
+    arm_startup_error = None
     if robot_state:
-        try:
-            from .passive_arm import PassiveArm
+        from .passive_arm import optional_monitor
 
-            passive = PassiveArm(config)
-        except Exception:
-            if camera:
-                camera.close()
-            raise
+        passive, arm_startup_error = optional_monitor(config)
+        if arm_startup_error:
+            print(
+                f"Arm monitor unavailable; opening camera mode. {arm_startup_error}",
+                flush=True,
+            )
     root = tk.Tk()
     calibration_mode = passive and not config["calibration_verified"]
     initial_status = (
@@ -104,6 +105,8 @@ def run(config, live=False, robot_state=False, config_path=None):
     )
     if retired_mf:
         initial_status = "MF retired · iMF selected. " + initial_status
+    if camera and arm_startup_error:
+        initial_status = f"Camera mode · arm unavailable on {config.get('robot_port')}. Camera calibration is ready."
 
     def request_stop():
         if state.get("automatic_cameras"):
@@ -3280,6 +3283,17 @@ def run(config, live=False, robot_state=False, config_path=None):
         show(left, fixture)
         show(depth_view, depth_images(fixture_depth)[0])
     try:
+        root.after_idle(
+            lambda: print(
+                "DeskBuddy UI ready · "
+                + (
+                    "arm feedback connected"
+                    if passive
+                    else "camera mode, arm unavailable"
+                ),
+                flush=True,
+            )
+        )
         root.mainloop()
     finally:
         object_detector.close()

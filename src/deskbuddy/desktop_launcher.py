@@ -2,9 +2,30 @@
 
 import ctypes
 import os
+import sys
+import traceback
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime
 from pathlib import Path
 
 from .cli import main
+
+
+class Tee:
+    def __init__(self, terminal, log):
+        self.terminal, self.log = terminal, log
+
+    def write(self, text):
+        if self.terminal is not None:
+            self.terminal.write(text)
+        self.log.write(text)
+        self.log.flush()
+        return len(text)
+
+    def flush(self):
+        if self.terminal is not None:
+            self.terminal.flush()
+        self.log.flush()
 
 
 def process_running(pid):
@@ -38,8 +59,6 @@ def process_running(pid):
 
 
 def launch():
-    import sys
-
     marker = Path("runs/live/process_id.txt")
     if marker.exists():
         try:
@@ -49,7 +68,7 @@ def launch():
                     "DeskBuddy is already running. Use the open SO-101 window.",
                     flush=True,
                 )
-                return
+                return 0
         except (ValueError, OSError):
             pass
     if not Path("configs/local.json").is_file():
@@ -68,7 +87,19 @@ def launch():
         flush=True,
     )
     try:
-        main()
+        with (marker.parent / "startup.log").open("a", encoding="utf-8") as log:
+            log.write(
+                f"\n{datetime.now().isoformat(timespec='seconds')} · DeskBuddy startup\n"
+            )
+            with (
+                redirect_stdout(Tee(sys.stdout, log)),
+                redirect_stderr(Tee(sys.stderr, log)),
+            ):
+                try:
+                    return int(main() or 0)
+                except Exception:
+                    traceback.print_exc()
+                    return 1
     finally:
         if marker.exists() and marker.read_text(encoding="utf-8").strip() == str(
             os.getpid()
@@ -77,4 +108,4 @@ def launch():
 
 
 if __name__ == "__main__":
-    launch()
+    raise SystemExit(launch())
