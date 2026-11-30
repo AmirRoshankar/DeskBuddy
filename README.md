@@ -44,9 +44,9 @@ Timings use one CPU thread and include generation, checking and RRT fallback, ex
 
 **No human motion or grasp demonstrations.** Data comes from generated paths, procedural grasp geometry and MuJoCo simulation; object detection uses pretrained YOLO. MLP directly predicts paths; FM and iMF generate paths from noise conditioned on start, goal and obstacles. Numerical IK calculates joint angles.
 
-Separate grasp experiments train iMF on 10,000 synthetic rim examples, and ACT on eight-action sequences from **1,500 randomized MuJoCo episodes**. Simulation includes gravity, friction, contact and varied can mass. In **100 held-out toy simulations**, ACT transit plus numerical refinement and scripted contact/release completed **92 transfers**, versus **4** for ACT alone and **100** for the scripted teacher. The simulator models the gripper and can, not the complete SO-101. [Simulation records](docs/research/results/act-can-summary.json).
+Separate grasp experiments train iMF on 10,000 synthetic rim examples, and ACT on eight-action sequences from **1,500 randomized MuJoCo episodes**. Simulation includes gravity, friction, contact and varied can mass. In **100 held-out toy simulations**, ACT transit plus numerical refinement and scripted contact/release completed **92 transfers**, versus **4** for ACT alone and **100** for the scripted teacher. The simulator models the gripper and can, not the complete SO-101. [Simulation results (JSON)](https://github.com/AmirRoshankar/DeskBuddy/blob/master/docs/research/results/act-can-summary.json).
 
-A separate physics-trained rim checkpoint completed 6/246 simulated pick-and-drops versus 3/246 for geometric training. These experiments guide development; they are separate from the RGB pour-hole procedure in the demo. Grasp phases, pickup verification, retry rules and release remain explicit control logic.
+A separate physics-trained rim checkpoint completed 6/246 simulated pick-and-drops versus 3/246 for geometric training. These experiments guide development; they are separate from the RGB pour-hole procedure in the demo. The demonstrated pour-hole grasp is geometric control, not a learned grasp policy. Learned models propose paths/actions; numerical IK, pickup verification, retry rules and release remain explicit control logic.
 
 ## Hardware
 
