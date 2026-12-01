@@ -111,7 +111,7 @@ Reproduction downloads checksummed checkpoints/data and reruns the CPU benchmark
 
 ### Physical comparison
 
-The paired protocol uses 12 trials across three fixed can positions, counterbalancing pregrasp fine alignment on/off. Keep cameras, calibration, can orientation and other controller settings fixed. Toggle **Pregrasp fine alignment** before each sequence; the tool verifies the job's recorded condition. An observer confirms pickup and release inside the discard zone. Failures and interruptions stay in the denominator.
+The physical trial series covers 12 tasks across three fixed can positions. Keep cameras, calibration, can orientation and controller settings fixed. An observer confirms pickup and release inside the discard zone. Reports show overall task success and first-attempt success; failures and interruptions stay in the denominator. Raw job records preserve the settings used for each run.
 
 ```bash
 python -m deskbuddy.can_trials init --session runs/can-trials/session.json

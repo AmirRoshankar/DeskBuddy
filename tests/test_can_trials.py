@@ -17,7 +17,7 @@ def fixture(tmp_path):
         can_request={"grasp_mode": "hole"},
         live_paper_alignment=False,
     )
-    session = create_session(path, config)
+    session = create_session(path, config, paired=True)
     return path, config, session
 
 
@@ -43,7 +43,7 @@ def test_balanced_pairs_and_no_outcomes_invented(tmp_path):
     for index in range(0, 12, 2):
         assert trials[index]["position"] == trials[index + 1]["position"]
         assert trials[index]["fine_alignment"] != trials[index + 1]["fine_alignment"]
-    report = summarize(session)
+    report = summarize(session, include_conditions=True)
     assert report["observed_trials"] == 0 and not report["complete"]
     assert report["conditions"]["alignment_on"]["success_rate"] is None
     with pytest.raises(ValueError, match="already exists"):
@@ -61,7 +61,7 @@ def test_human_failure_overrides_controller_success_and_duplicates_are_rejected(
     assert (
         trial["controller_reported_discard"] and trial["observed_outcome"] == "failure"
     )
-    report = summarize(session)["conditions"][
+    report = summarize(session, include_conditions=True)["conditions"][
         "alignment_on" if enabled else "alignment_off"
     ]
     assert report["observed_trials"] == 1 and report["success_rate"] == 0
@@ -84,7 +84,7 @@ def test_wrong_condition_and_changed_calibration_are_rejected(tmp_path):
 def test_failed_launch_counts_and_has_no_fabricated_duration(tmp_path):
     path, _, _ = fixture(tmp_path)
     session = record_unlaunched(path, 1, "failure", "No reachable preview")
-    assert summarize(session)["observed_trials"] == 1
+    assert summarize(session, include_conditions=True)["observed_trials"] == 1
     assert session["trials"][0]["elapsed_s"] is None
     with pytest.raises(ValueError):
         record_unlaunched(path, 2, "success", "no robot job")
@@ -96,8 +96,25 @@ def test_missing_failed_worker_report_can_be_logged_with_observed_attempts(tmp_p
     folder = job(tmp_path, config, enabled)
     (folder / "result.json").unlink()
     session = record_trial(path, 1, folder, "interrupted", attempts=1)
-    summary = summarize(session)["conditions"][
+    summary = summarize(session, include_conditions=True)["conditions"][
         "alignment_on" if enabled else "alignment_off"
     ]
     assert summary["interrupted"] == 1 and summary["success_rate"] == 0
     assert summary["timed_successes"] == 0
+
+
+def test_overall_report_does_not_expose_condition_breakdown(tmp_path):
+    path, _, _ = fixture(tmp_path)
+    session = record_unlaunched(path, 1, "failure", "planning failed")
+    result = summarize(session)
+    assert result["observed_trials"] == 1 and result["successes"] == 0
+    assert result["success_rate"] == 0 and result["first_attempt_success_rate"] == 0
+    assert "conditions" not in result and "completed_pairs" not in result
+
+
+def test_default_schedule_keeps_settings_constant(tmp_path):
+    session = create_session(
+        tmp_path / "overall.json", dict(can_pregrasp_visual_alignment=True)
+    )
+    assert session["protocol"] == "observational-can-transfers-v1"
+    assert all(trial["fine_alignment"] for trial in session["trials"])

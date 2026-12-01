@@ -47,7 +47,7 @@ def save(path, value):
     atomic_bytes(path, (json.dumps(value, indent=2) + "\n").encode())
 
 
-def create_session(path, config, seed=20261130):
+def create_session(path, config, seed=20261130, paired=False):
     path = Path(path)
     if path.exists():
         raise ValueError("Session already exists; existing observations were preserved")
@@ -55,7 +55,12 @@ def create_session(path, config, seed=20261130):
     np.random.default_rng(seed).shuffle(orders)
     trials = []
     for pair, first in enumerate(orders):
-        for enabled in (first, not first):
+        settings = (
+            (first, not first)
+            if paired
+            else (bool(config.get("can_pregrasp_visual_alignment", True)),) * 2
+        )
+        for enabled in settings:
             trials.append(
                 dict(
                     trial=len(trials) + 1,
@@ -66,7 +71,9 @@ def create_session(path, config, seed=20261130):
                 )
             )
     session = dict(
-        protocol="paired-pregrasp-alignment-v1",
+        protocol="paired-pregrasp-alignment-v1"
+        if paired
+        else "observational-can-transfers-v1",
         seed=seed,
         planned_trials=12,
         calibration_sha256=calibration_digest(config),
@@ -108,7 +115,7 @@ def record_trial(path, number, job, outcome, attempts=None, seconds=None, note="
             "Controller settings changed; keep the paired conditions fixed"
         )
     enabled = bool(config.get("can_pregrasp_visual_alignment", True))
-    if enabled != trial["fine_alignment"]:
+    if session["protocol"].startswith("paired-") and enabled != trial["fine_alignment"]:
         raise ValueError("Job alignment setting does not match the scheduled condition")
     if config.get("live_paper_alignment"):
         raise ValueError("Turn off camera-pose tracking to keep calibration fixed")
@@ -169,7 +176,7 @@ def record_unlaunched(path, number, outcome, note):
     return session
 
 
-def summarize(session):
+def summarize(session, include_conditions=False):
     conditions = {}
     for enabled in (False, True):
         trials = [
@@ -210,17 +217,37 @@ def summarize(session):
         pair = [t for t in session["trials"] if t["pair"] == number]
         if all(t["observed_outcome"] is not None for t in pair):
             pairs.append(number)
-    return dict(
+    trials = [t for t in session["trials"] if t["observed_outcome"] is not None]
+    successes = sum(t["observed_outcome"] == "success" for t in trials)
+    first = sum(
+        t["observed_outcome"] == "success" and t["attempts"] == 1 for t in trials
+    )
+    durations = [
+        t["elapsed_s"]
+        for t in trials
+        if t["observed_outcome"] == "success" and t.get("elapsed_s") is not None
+    ]
+    result = dict(
         protocol=session["protocol"],
         planned_trials=session["planned_trials"],
         observed_trials=observed,
         complete=observed == session["planned_trials"],
-        completed_pairs=len(pairs),
         success_definition=session["success_definition"],
         timing_definition=session["timing_definition"],
-        conditions=conditions,
+        successes=successes,
+        success_rate=None if not observed else successes / observed,
+        first_attempt_successes=first,
+        first_attempt_success_rate=None if not observed else first / observed,
+        interrupted=sum(t["observed_outcome"] == "interrupted" for t in trials),
+        timed_successes=len(durations),
+        median_successful_execution_s=None
+        if not durations
+        else float(np.median(durations)),
         note="All observed failures and interruptions remain in the denominator; no outcomes are inferred from controller completion.",
     )
+    if include_conditions:
+        result.update(conditions=conditions, completed_pairs=len(pairs))
+    return result
 
 
 def main():
@@ -229,6 +256,7 @@ def main():
     init = commands.add_parser("init")
     init.add_argument("--session", required=True)
     init.add_argument("--config", default="configs/local.json")
+    init.add_argument("--paired", action="store_true")
     record = commands.add_parser("record")
     record.add_argument("--session", required=True)
     record.add_argument("--trial", type=int, required=True)
@@ -242,10 +270,13 @@ def main():
     report = commands.add_parser("report")
     report.add_argument("--session", required=True)
     report.add_argument("--output")
+    report.add_argument("--by-condition", action="store_true")
     args = parser.parse_args()
     if args.command == "init":
         session = create_session(
-            args.session, json.loads(Path(args.config).read_text(encoding="utf-8"))
+            args.session,
+            json.loads(Path(args.config).read_text(encoding="utf-8")),
+            paired=args.paired,
         )
     elif args.command == "record" and args.job is None:
         session = record_unlaunched(args.session, args.trial, args.outcome, args.note)
@@ -261,7 +292,7 @@ def main():
         )
     else:
         session = json.loads(Path(args.session).read_text(encoding="utf-8"))
-    result = summarize(session)
+    result = summarize(session, include_conditions=getattr(args, "by_condition", False))
     if args.command == "report" and args.output:
         save(args.output, result)
     print(json.dumps(result, indent=2))
@@ -269,9 +300,7 @@ def main():
         (t for t in session["trials"] if t["observed_outcome"] is None), None
     )
     if next_trial:
-        print(
-            f"Next: trial {next_trial['trial']} | position {next_trial['position']} | pregrasp fine alignment {'ON' if next_trial['fine_alignment'] else 'OFF'}"
-        )
+        print(f"Next: trial {next_trial['trial']} | position {next_trial['position']}")
 
 
 if __name__ == "__main__":
