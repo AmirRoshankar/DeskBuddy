@@ -577,14 +577,7 @@ def run(config, live=False, robot_state=False, config_path=None):
             status.set(f"Cannot open camera alignment: {type(exc).__name__}: {exc}")
 
     def current_hole():
-        """Pour-hole centre from the active plan, else the latest detection."""
-        plan = state.get("plan")
-        for info in (plan.planner_info or []) if plan is not None else []:
-            proposal = (info.get("can_transfer") or {}).get("model_proposal") or {}
-            if proposal.get("hole_center_m"):
-                return visible_hole(
-                    proposal["hole_center_m"], state.get("obstacle_boxes", [])
-                )
+        """Live can-associated hole; an old plan never overrides perception."""
         opening = state.get("can_opening")
         return visible_hole(
             None if opening is None else opening["center_m"],
@@ -592,8 +585,6 @@ def run(config, live=False, robot_state=False, config_path=None):
         )
 
     def scene_snapshot():
-        from .can_discard import HOLE_TIP_DEPTH_M
-
         plan = state.get("plan")
         objective = None
         transfer = next(
@@ -604,25 +595,9 @@ def run(config, live=False, robot_state=False, config_path=None):
             ),
             None,
         )
-        proposal = (transfer or {}).get("model_proposal") or {}
         hole = current_hole()
-        if hole is not None and proposal.get("hole_center_m"):
-            objective = dict(
-                point_m=proposal["hole_center_m"],
-                depth_m=proposal["hole_center_m"][2]
-                - (
-                    transfer["can"]["center_m"][2]
-                    + transfer["can"]["height_m"]
-                    - HOLE_TIP_DEPTH_M
-                ),
-                label="Pour hole · objective",
-            )
-        elif hole is not None:
-            objective = dict(
-                point_m=state["can_opening"]["center_m"],
-                depth_m=0.0,
-                label="Pour hole (detected)",
-            )
+        if hole is not None:
+            objective = dict(point_m=hole, depth_m=0.0, label="Pour hole (live)")
         return dict(
             objective=objective,
             target_label="Drop" if transfer else "Target",
@@ -897,7 +872,6 @@ def run(config, live=False, robot_state=False, config_path=None):
             return
         from .can_discard import detect_can, learned_can_cycle, plan_can_cycle
 
-        state["can_opening"] = None
         try:
             report = state.get("obstacle_report") or {}
             if time.time() - report.get("detection_unix_s", 0) > 3:
@@ -934,13 +908,14 @@ def run(config, live=False, robot_state=False, config_path=None):
             can = detect_can(boxes, config)
             opening = None
             if use_hole:
-                from .trajectory.can_opening import detect_webcam_opening
+                from .trajectory.can_opening import select_can_opening
 
                 secondary = state.get("secondary_frame")
                 if secondary is None:
                     raise ValueError("Need a webcam RGB frame to find the pour hole")
-                webcam_rgb = secondary[0] if isinstance(secondary, tuple) else secondary
-                opening = detect_webcam_opening(webcam_rgb, config, can)
+                opening = select_can_opening(report.get("can_openings", []), can)
+                if opening is None or time.time() - opening.get("image_unix_s", 0) > 3:
+                    raise ValueError("Wait for live webcam hole detection on the can")
                 state["can_opening"] = opening
                 gap = opening.get("lid_views_m", {}).get("disagreement_m")
                 status.set(
@@ -2561,16 +2536,15 @@ def run(config, live=False, robot_state=False, config_path=None):
                         )
                         if result is not None:
                             state["obstacle_boxes"], state["obstacle_report"] = result
-                            opening = state.get("can_opening")
-                            if (
-                                opening is not None
-                                and visible_hole(
-                                    opening["center_m"],
-                                    result[1].get("raw_obstacle_boxes", result[0]),
-                                )
-                                is None
-                            ):
-                                state["can_opening"] = None
+                            state["can_opening"] = next(
+                                (
+                                    opening
+                                    for opening in result[1].get("can_openings", [])
+                                    if visible_hole(opening["center_m"], result[0])
+                                    is not None
+                                ),
+                                None,
+                            )
                             existing = state.get("plan")
                             info = route_info(existing) if existing else None
                             if (

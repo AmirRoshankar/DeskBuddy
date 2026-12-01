@@ -364,3 +364,16 @@ def detect_webcam_opening(rgb, config, can, debug=None):
     if debug is not None:
         debug.update(search_roi_px=spot["search_roi_px"], threshold=spot["threshold"])
     return spot
+
+
+def select_can_opening(openings, can, max_distance_m=0.05):
+    """Associate a live opening with the selected can, never a previous plan."""
+    if not openings:
+        return None
+    center = np.asarray(can["center_m"], float)
+    candidates = [
+        (float(np.linalg.norm(np.asarray(o["lid_center_m"])[:2] - center[:2])), o)
+        for o in openings
+    ]
+    distance, opening = min(candidates, key=lambda pair: pair[0])
+    return opening if distance <= max_distance_m else None

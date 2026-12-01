@@ -555,6 +555,36 @@ class YoloDetector:
         )
 
 
+def scene_can_openings(boxes, config, secondary, now=None):
+    """Webcam-only hole estimates paired with this frame's fresh can boxes."""
+    from ..can_discard import detect_can
+    from .can_opening import detect_webcam_opening
+
+    if config.get("task_mode") != "can_discard":
+        return [], "inactive"
+    if secondary is None:
+        return [], "webcam unavailable"
+    now = time.time() if now is None else now
+    if not 0 <= now - secondary[1] <= 2:
+        return [], "webcam stale"
+    openings = []
+    for box in boxes:
+        try:
+            can = detect_can([box], config)
+            opening = detect_webcam_opening(secondary[0], config, can)
+            openings.append(
+                dict(
+                    opening,
+                    can_center_m=can["center_m"],
+                    image_unix_s=float(secondary[1]),
+                    detection_unix_s=now,
+                )
+            )
+        except (ValueError, RuntimeError, KeyError):
+            continue  # A closed/occluded lid does not invalidate its can box.
+    return openings, "detected" if openings else "no visible opening"
+
+
 class YoloService:
     """One outstanding frame, no queue growth or model work on Tk's thread."""
 
@@ -574,6 +604,22 @@ class YoloService:
         # Raised by the GUI while a path preview is being computed, so object
         # detection geometry does not compete with planning for the CPU.
         self.min_interval_s = 0.05
+
+    def detect_frame(
+        self, rgb, depth, intrinsics, config, arm=None, q=None, secondary=None
+    ):
+        kwargs = {"secondary": secondary} if secondary is not None else {}
+        boxes, report = self.detector.detect(
+            rgb, depth, intrinsics, config, arm, q, **kwargs
+        )
+        began = time.perf_counter()
+        openings, status = scene_can_openings(boxes, config, secondary)
+        report.update(
+            can_openings=openings,
+            hole_detection=status,
+            hole_processing_ms=(time.perf_counter() - began) * 1000,
+        )
+        return boxes, report
 
     def update(self, rgb, depth, intrinsics, config, arm=None, q=None, secondary=None):
         signature = repr(
@@ -650,7 +696,7 @@ class YoloService:
             self.last_secondary_image = second_image
             self.last_inference = now
             self.future = self.executor.submit(
-                self.detector.detect,
+                self.detect_frame,
                 rgb.copy(),
                 depth.copy(),
                 intrinsics,

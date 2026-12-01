@@ -118,3 +118,16 @@ def test_default_schedule_keeps_settings_constant(tmp_path):
     )
     assert session["protocol"] == "observational-can-transfers-v1"
     assert all(trial["fine_alignment"] for trial in session["trials"])
+
+
+def test_failed_trial_can_preserve_unknown_attempts_instead_of_inventing_a_count(
+    tmp_path,
+):
+    path, config, session = fixture(tmp_path)
+    enabled = session["trials"][0]["fine_alignment"]
+    folder = job(tmp_path, config, enabled)
+    (folder / "result.json").unlink()
+    session = record_trial(path, 1, folder, "failure")
+    assert session["trials"][0]["attempts"] is None
+    assert summarize(session)["observed_trials"] == 1
+    assert summarize(session)["successes"] == 0

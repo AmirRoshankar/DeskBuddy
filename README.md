@@ -24,7 +24,7 @@ Can one-step Improved MeanFlow (iMF) propose useful collision-free paths? DeskBu
 
 **Separate precision approach from transit.** Short, checked feedback steps approach the can; a continuous, smoothed trajectory transports it to the discard zone. Numerical IK and whole-arm checks validate joint targets. Encoder feedback corrects tracking, and webcam alignment refines the final approach.
 
-The grasp locates the pour opening in RGB and places the jaws across the opening and lid edge. It closes, lifts, verifies pickup, transfers, releases and returns Home; confirmed misses permit up to five attempts. This phase-specific hybrid improved observed approach behavior in live testing. The video demonstrates hardware performance; the percentages below are offline results.
+Can and pour-opening detection update together from fresh RGB observations; the marker clears when either is no longer visible. The grasp places the jaws across the opening and lid edge. It closes, lifts, verifies pickup, transfers, releases and returns Home; confirmed misses permit up to five attempts. This phase-specific hybrid improved observed approach behavior in live testing. The video demonstrates hardware performance; the percentages below are offline results.
 
 I built the shared-data planner benchmark and the perception-to-control pipeline: paired-camera calibration, numerical IK, whole-arm checks and visual refinement on the SO-101. I adapted existing flow-matching and ACT formulations into object-relative proposals, then used simulation and physical testing to decide which parts should be learned and which should remain explicit.
 

@@ -130,8 +130,14 @@ def record_trial(path, number, job, outcome, attempts=None, seconds=None, note="
     )
     attempts = result.get("can_attempts") if attempts is None else attempts
     seconds = result.get("can_task_duration_s") if seconds is None else seconds
-    if attempts is None or not isinstance(attempts, int) or not 0 <= attempts <= 5:
-        raise ValueError("Provide the observed attempt count, from 0 to 5")
+    if attempts is None and outcome == "success":
+        raise ValueError("Provide the observed attempt count for a successful trial")
+    if attempts is not None and (
+        not isinstance(attempts, int) or not 0 <= attempts <= 5
+    ):
+        raise ValueError(
+            "Attempt count must be from 0 to 5, or unknown for a failed trial"
+        )
     if outcome == "success" and attempts == 0:
         raise ValueError("A successful pickup needs at least one attempt")
     if seconds is not None and (not np.isfinite(seconds) or seconds <= 0):
