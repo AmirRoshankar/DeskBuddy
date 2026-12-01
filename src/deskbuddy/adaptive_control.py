@@ -30,14 +30,17 @@ class AdaptiveCorrection:
         self.kp = kp
         self.ki = ki
 
-    def propose(self, reference, estimate, previous, dt, freeze_integral=False):
+    def propose(
+        self, reference, estimate, previous, dt, freeze_integral=False, feedforward=None
+    ):
         error = np.asarray(reference) - estimate
         integral = (
             self.integral.copy()
             if freeze_integral
             else np.clip(self.integral + self.ki * error * dt, -self.bound, self.bound)
         )
-        raw = np.asarray(reference) + integral + self.kp * error
+        prior = np.zeros(5) if feedforward is None else np.asarray(feedforward, float)
+        raw = np.asarray(reference) + integral + self.kp * error + prior
         step = min(self.max_speed * dt, np.deg2rad(0.4))
         command = np.clip(
             np.clip(raw, np.asarray(previous) - step, np.asarray(previous) + step),

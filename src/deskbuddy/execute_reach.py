@@ -407,6 +407,26 @@ def _execute_target_once(
                 "Corrected step would reduce table clearance; position hold retained"
             )
 
+    servo_prior = None
+    prior_status = "disabled"
+    if config.get("learned_servo_compensation", False):
+        try:
+            from .learned.servo_residual import ServoResidual
+
+            servo_prior = ServoResidual.load(
+                config.get(
+                    "servo_residual_checkpoint",
+                    "runs/deskbuddy/servo-residual-v1/servo_residual.npz",
+                ),
+                config,
+            )
+            prior_status = "active"
+        except (OSError, ValueError, KeyError) as exc:
+            prior_status = f"fallback: {exc}"
+            feedback(
+                observed_start,
+                "Learned servo prior unavailable; using encoder feedback",
+            )
     try:
         observed, trace, max_tracking, packet_stats = run_feedback(
             plan,
@@ -432,7 +452,9 @@ def _execute_target_once(
             joint_upper=arm.upper,
             locked=[j in config.get("locked_joints", []) for j in JOINTS],
             guard_step=guard_step,
+            learned_feedforward=None if servo_prior is None else servo_prior.correction,
         )
+        packet_stats["learned_servo_prior_status"] = prior_status
         end = arm.fk(observed)
         model_gap = float(np.linalg.norm(end - target))
         timing = {}

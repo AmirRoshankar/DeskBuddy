@@ -17,6 +17,8 @@ DEFAULT = {
     "goal_tolerance_m": 0.01,
     "max_joint_speed_deg_s": 24.0,
     "control_hz": 30,
+    "learned_servo_compensation": False,
+    "servo_residual_checkpoint": "runs/deskbuddy/servo-residual-v1/servo_residual.npz",
     "preview_start_deg": [0, -15, 30, 15, 0],
     "T_base_camera": None,
     "calibration_verified": False,
@@ -82,6 +84,8 @@ def load_config(path=None):
         a = np.asarray(c[key], float)
         if a.shape != (size,) or not np.isfinite(a).all():
             raise ValueError(f"Invalid {key}")
+    if not isinstance(c["learned_servo_compensation"], bool):
+        raise ValueError("Learned servo compensation switch must be a boolean")
     uncertainty = c["can_calibration_uncertainty_m"]
     if not np.isfinite(uncertainty) or not 0 <= uncertainty <= 0.02:
         raise ValueError("Can calibration uncertainty must be between 0 and 20 mm")

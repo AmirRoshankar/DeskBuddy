@@ -26,7 +26,7 @@ Can one-step Improved MeanFlow (iMF) propose useful collision-free paths? DeskBu
 
 Can and pour-opening detection update together from fresh RGB observations; the marker clears when either is no longer visible. The grasp places the jaws across the opening and lid edge. It closes, lifts, verifies pickup, transfers, releases and returns Home; confirmed misses permit up to five attempts. This phase-specific hybrid improved observed approach behavior in live testing. The video demonstrates hardware performance; the percentages below are offline results.
 
-I built the shared-data planner benchmark and the perception-to-control pipeline: paired-camera calibration, numerical IK, whole-arm checks and visual refinement on the SO-101. I adapted existing flow-matching and ACT formulations into object-relative proposals, then used simulation and physical testing to decide which parts should be learned and which should remain explicit.
+I built the shared-data planner benchmark and the perception-to-control pipeline: paired-camera calibration, numerical IK, whole-arm checks and visual refinement on the SO-101. I adapted flow-matching and ACT into object-relative proposals, fitted a servo-error model from real telemetry, and used simulation and physical testing to decide which parts should be learned and which should remain explicit.
 
 ```mermaid
 flowchart LR
@@ -61,7 +61,7 @@ Timings use one CPU thread and include generation, checking and RRT fallback, ex
 
 ## Training and control
 
-**No human motion or grasp demonstrations.** Data comes from generated paths, procedural grasp geometry and MuJoCo simulation; object detection uses pretrained YOLO. MLP directly predicts paths; FM and iMF generate paths from noise conditioned on start, goal and obstacles. Numerical IK calculates joint angles.
+**No human motion or grasp demonstrations.** Planning and grasp models use generated paths, procedural grasp geometry and MuJoCo simulation; object detection uses pretrained YOLO. The servo model below learns from automated robot telemetry. MLP directly predicts paths; FM and iMF generate paths from noise conditioned on start, goal and obstacles. Numerical IK calculates joint angles.
 
 Separate grasp experiments train iMF on 10,000 synthetic rim examples, and ACT on eight-action sequences from **1,500 randomized MuJoCo episodes**. Simulation includes gravity, friction, contact and varied can mass. The simulator models the gripper and can, not the complete SO-101.
 
@@ -70,6 +70,27 @@ Separate grasp experiments train iMF on 10,000 synthetic rim examples, and ACT o
 The hybrid uses ACT for transit and numerical endpoint refinement with scripted contact/release. All three rows use 100 held-out toy trials. [Simulation results (JSON)](https://github.com/AmirRoshankar/DeskBuddy/blob/master/docs/research/results/act-can-summary.json).
 
 A separate physics-trained rim checkpoint completed 6/246 simulated pick-and-drops versus 3/246 for geometric training. These experiments guide development; they are separate from the RGB pour-hole procedure in the demo. The demonstrated pour-hole grasp is geometric control, not a learned grasp policy. Learned models propose paths/actions; numerical IK, pickup verification, retry rules and release remain explicit control logic.
+
+## Learning the arm's tracking bias
+
+Even with accurate cameras, servo load changes with arm pose. I fitted a **50-parameter residual model** to predict that change from joint angles, anchored at the measured starting hold. Its coefficients come from encoder telemetry, not hand-written compensation values.
+
+Training uses **908 stationary windows from 156 robot runs**, split chronologically into **109 training, 23 validation and 24 test runs**. Entire runs stay together. Regularization is chosen on validation data.
+
+| Held-out bias-change prediction | MAE, degrees |
+| --- | ---: |
+| Reuse starting bias | 1.106 |
+| Learned pose-dependent bias | **1.033** |
+
+That is **6.5% lower prediction error**, weighting each run equally across four positioning joints. The whole-run bootstrap interval for the improvement is **0.023–0.128°**. This is retrospective prediction evidence, not a measured increase in grasp success.
+
+The controller can add the prediction as a feed-forward prior, bounded to **2°** and slewed at **3°/s**. Encoder feedback and motion checks remain active. It is opt-in pending a matched physical test; `python -m deskbuddy.learned.servo_residual enable` enables it for the next UI session, and `disable` restores the existing controller.
+
+Robot telemetry, calibration values and fitted weights remain local. The training code can fit the same model to a robot's own logged jobs; synthetic tests verify fitting and controller integration without hardware:
+
+```bash
+python scripts/train_servo_residual.py --extract
+```
 
 ## Hardware
 

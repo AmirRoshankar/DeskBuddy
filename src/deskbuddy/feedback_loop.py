@@ -42,6 +42,7 @@ def run_feedback(
     joint_upper=None,
     locked=None,
     guard_step=None,
+    learned_feedforward=None,
 ):
     period = 1 / float(hz)
     phase = 0.0
@@ -77,6 +78,14 @@ def run_feedback(
         adaptive_correction=True,
         state_filter="constant_velocity_kalman",
         settling_converged=False,
+    )
+    prior_anchor = controller["reference"].copy()
+    prior = np.zeros(5)
+    prior_target = np.zeros(5)
+    last_prior_update = began - 0.02
+    stats.update(
+        learned_feedforward=learned_feedforward is not None,
+        max_learned_correction_deg=0.0,
     )
     last_tick = began - period
     while True:
@@ -141,12 +150,39 @@ def run_feedback(
                 controller.pop("goal_mismatch_since", None)
             last_goal_check = clock()
         desired = controller["reference"].copy() if replay else sample(plan, phase)
+        if (
+            learned_feedforward is not None
+            and not replay
+            and tick - last_prior_update >= 0.02
+        ):
+            try:
+                value = np.asarray(learned_feedforward(desired, prior_anchor), float)
+                if value.shape != (5,) or not np.isfinite(value).all():
+                    raise ValueError("invalid learned servo correction")
+                prior_target = np.clip(value, -np.deg2rad(2), np.deg2rad(2))
+                last_prior_update = tick
+            except (ValueError, RuntimeError, OSError) as exc:
+                stats["learned_feedforward_fallback"] = str(exc)
+                learned_feedforward = None
+                prior_target = np.zeros(5)
+                feedback(
+                    observed, "Learned servo prior skipped; encoder feedback continues"
+                )
+        prior += np.clip(
+            prior_target - prior,
+            -np.deg2rad(3) * iteration_dt,
+            np.deg2rad(3) * iteration_dt,
+        )
+        stats["max_learned_correction_deg"] = max(
+            stats["max_learned_correction_deg"], float(np.rad2deg(abs(prior)).max())
+        )
         command, integral, error = adaptive.propose(
             desired,
             estimated,
             controller["command"],
             iteration_dt,
             freeze_integral=replay,
+            feedforward=prior,
         )
         if not trace:
             command = controller["command"].copy()
@@ -193,6 +229,7 @@ def run_feedback(
                 estimated_rad=estimated.tolist(),
                 estimation_std_deg=estimator.std_deg.tolist(),
                 correction_rad=(command - desired).tolist(),
+                learned_feedforward_rad=prior.tolist(),
                 read_ms=(read_ended - tick) * 1000,
                 write_ms=(ended - write_began) * 1000,
                 service_ms=(ended - tick) * 1000,
