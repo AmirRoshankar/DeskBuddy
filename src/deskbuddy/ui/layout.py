@@ -73,6 +73,8 @@ def build(
     on_act=lambda value: None,
     live_alignment=False,
     on_live_alignment=lambda value: None,
+    pregrasp_alignment=True,
+    on_pregrasp_alignment=lambda value: None,
 ):
     apply(root)
     root.title("DeskBuddy")
@@ -296,6 +298,7 @@ def build(
     if task_mode == "can_discard":
         for label, initial, callback in (
             ("ACT transit chunks", act_enabled, on_act),
+            ("Pregrasp fine alignment", pregrasp_alignment, on_pregrasp_alignment),
             ("Track camera alignment", live_alignment, on_live_alignment),
         ):
             variable = tk.BooleanVar(value=initial)

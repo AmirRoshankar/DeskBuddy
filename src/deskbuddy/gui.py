@@ -159,6 +159,8 @@ def run(config, live=False, robot_state=False, config_path=None):
         on_act=lambda value: change_act(value),
         live_alignment=config.get("live_paper_alignment", False),
         on_live_alignment=lambda value: change_live_alignment(value),
+        pregrasp_alignment=config.get("can_pregrasp_visual_alignment", True),
+        on_pregrasp_alignment=lambda value: change_pregrasp_alignment(value),
     )
     left, right, depth_view = dashboard.color, dashboard.diagram, dashboard.depth
     webcam_view = dashboard.webcam
@@ -809,6 +811,15 @@ def run(config, live=False, robot_state=False, config_path=None):
             "ACT transit chunks enabled; contact and grip remain checked"
             if value
             else "Numerical can transit"
+        )
+
+    def change_pregrasp_alignment(value):
+        config["can_pregrasp_visual_alignment"] = bool(value)
+        clear_paths()
+        status.set(
+            "Pregrasp fine alignment "
+            + ("on" if value else "off")
+            + " · applies to the next can sequence"
         )
 
     def change_live_alignment(value):

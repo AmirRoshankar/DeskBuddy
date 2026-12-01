@@ -851,6 +851,20 @@ def execute_can(bus, selected, config, stopped, publish, read_live=None):
     from .gripper_control import ramp_gripper
     from .kinematics import JOINTS, Arm
 
+    task_began = time.monotonic()
+    task_publish = publish
+    alignment_evidence = []
+
+    def publish(report):
+        if "camera_guidance" in report:
+            alignment_evidence.append(
+                dict(
+                    status=report["camera_guidance"],
+                    correction_m=(report.get("visual_servo") or {}).get("correction_m"),
+                )
+            )
+        task_publish(report)
+
     request = config["can_request"]
     return_home_requested = request.get("grasp_mode") == "hole"
     phases = [unpack(p) for p in request["phases"]]
@@ -1447,6 +1461,11 @@ def execute_can(bus, selected, config, stopped, publish, read_live=None):
     def camera_guidance():
         """Close the webcam loop above the can, then rebuild the descent."""
         nonlocal phases, request
+        if not cfg.get("can_pregrasp_visual_alignment", True):
+            publish(
+                dict(camera_guidance="Pregrasp fine alignment off · trial condition")
+            )
+            return
         import json
         from pathlib import Path
 
@@ -1625,6 +1644,11 @@ def execute_can(bus, selected, config, stopped, publish, read_live=None):
         drop_tip_m=request["drop_tip_m"],
         gripper_unchanged=False,
         can_transit_reports=transit_reports,
+        can_task_duration_s=time.monotonic() - task_began,
+        pregrasp_alignment_evidence=alignment_evidence,
+        can_pregrasp_visual_alignment=bool(
+            cfg.get("can_pregrasp_visual_alignment", True)
+        ),
         drop_verified=False,
     )
     return last

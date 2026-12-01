@@ -14,13 +14,32 @@ Can one-step Improved MeanFlow (iMF) propose useful collision-free paths? DeskBu
 
 [Watch the latest successful transfer](https://raw.githubusercontent.com/AmirRoshankar/DeskBuddy/master/docs/assets/success.mp4) · **10× speed · 23.37 seconds**. The complete 3:53.7 recording is accelerated without cuts.
 
+**Main findings**
+
+- **Planning:** one-step iMF gives 86.2% valid proposals versus 69.2% for MLP on the same 500 held-out problems; four candidates reach 97.6%.
+- **Control:** ACT plus numerical refinement completes 92/100 toy simulated transfers, versus 4/100 for ACT alone and 100/100 for the scripted teacher.
+- **Hardware:** phase-specific feedback combines a precise incremental approach with continuous transport in the recorded can pickup and discard.
+
 ## What improved the physical result
 
 **Separate precision approach from transit.** Short, checked feedback steps approach the can; a continuous, smoothed trajectory transports it to the discard zone. Numerical IK and whole-arm checks validate joint targets. Encoder feedback corrects tracking, and webcam alignment refines the final approach.
 
 The grasp locates the pour opening in RGB and places the jaws across the opening and lid edge. It closes, lifts, verifies pickup, transfers, releases and returns Home; confirmed misses permit up to five attempts. This phase-specific hybrid improved observed approach behavior in live testing. The video demonstrates hardware performance; the percentages below are offline results.
 
-The UI combines two RGB views, auxiliary depth, an interactive 3D scene, planner comparisons, editable bounds and paired-camera calibration with live pose-diversity guidance.
+I built the shared-data planner benchmark and the perception-to-control pipeline: paired-camera calibration, numerical IK, whole-arm checks and visual refinement on the SO-101. I adapted existing flow-matching and ACT formulations into object-relative proposals, then used simulation and physical testing to decide which parts should be learned and which should remain explicit.
+
+```mermaid
+flowchart LR
+    RGB["RGB cameras · learned detection"] --> Scene["Object and goal geometry"]
+    Scene --> Learned["Learned path/action proposals"]
+    Scene --> Grasp["Pour-hole grasp geometry"]
+    Learned --> Check["Numerical IK + whole-arm checks"]
+    Grasp --> Check
+    Check --> Execute["Phase-specific controller"]
+    Execute --> Arm["SO-101"]
+    Arm -->|"Encoder and RGB feedback"| Execute
+```
+
 
 ## Planning results
 
@@ -44,7 +63,11 @@ Timings use one CPU thread and include generation, checking and RRT fallback, ex
 
 **No human motion or grasp demonstrations.** Data comes from generated paths, procedural grasp geometry and MuJoCo simulation; object detection uses pretrained YOLO. MLP directly predicts paths; FM and iMF generate paths from noise conditioned on start, goal and obstacles. Numerical IK calculates joint angles.
 
-Separate grasp experiments train iMF on 10,000 synthetic rim examples, and ACT on eight-action sequences from **1,500 randomized MuJoCo episodes**. Simulation includes gravity, friction, contact and varied can mass. In **100 held-out toy simulations**, ACT transit plus numerical refinement and scripted contact/release completed **92 transfers**, versus **4** for ACT alone and **100** for the scripted teacher. The simulator models the gripper and can, not the complete SO-101. [Simulation results (JSON)](https://github.com/AmirRoshankar/DeskBuddy/blob/master/docs/research/results/act-can-summary.json).
+Separate grasp experiments train iMF on 10,000 synthetic rim examples, and ACT on eight-action sequences from **1,500 randomized MuJoCo episodes**. Simulation includes gravity, friction, contact and varied can mass. The simulator models the gripper and can, not the complete SO-101.
+
+![Held-out ACT, hybrid control and scripted-teacher comparison](docs/assets/act-comparison.png)
+
+The hybrid uses ACT for transit and numerical endpoint refinement with scripted contact/release. All three rows use 100 held-out toy trials. [Simulation results (JSON)](https://github.com/AmirRoshankar/DeskBuddy/blob/master/docs/research/results/act-can-summary.json).
 
 A separate physics-trained rim checkpoint completed 6/246 simulated pick-and-drops versus 3/246 for geometric training. These experiments guide development; they are separate from the RGB pour-hole procedure in the demo. The demonstrated pour-hole grasp is geometric control, not a learned grasp policy. Learned models propose paths/actions; numerical IK, pickup verification, retry rules and release remain explicit control logic.
 
@@ -85,6 +108,18 @@ python -m pytest -q
 ```
 
 Reproduction downloads checksummed checkpoints/data and reruns the CPU benchmark and bootstrap under `runs/deskbuddy/reproduction/`, without hardware access. Sampling seed: 1729; training seeds: 20261125–20261127. [Artifact manifest](models/manifest.json).
+
+### Physical comparison
+
+The paired protocol uses 12 trials across three fixed can positions, counterbalancing pregrasp fine alignment on/off. Keep cameras, calibration, can orientation and other controller settings fixed. Toggle **Pregrasp fine alignment** before each sequence; the tool verifies the job's recorded condition. An observer confirms pickup and release inside the discard zone. Failures and interruptions stay in the denominator.
+
+```bash
+python -m deskbuddy.can_trials init --session runs/can-trials/session.json
+python -m deskbuddy.can_trials record --session runs/can-trials/session.json --trial 1 --job runs/control/jobs/JOB_ID --outcome success
+python -m deskbuddy.can_trials report --session runs/can-trials/session.json
+```
+
+Reports separate first-attempt success, success within five attempts and successful-task median execution time. Scheduling and reporting never command the robot.
 
 ## References
 

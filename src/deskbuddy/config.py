@@ -48,6 +48,7 @@ DEFAULT = {
     "can_act_enabled": False,
     "can_continuous_transit": True,
     "can_continuous_approach": False,
+    "can_pregrasp_visual_alignment": True,
     "can_act_checkpoint": "runs/deskbuddy/act-can-body-v3/act.pt",
     "live_paper_alignment": False,
     "can_calibration_uncertainty_m": 0.003,
@@ -92,6 +93,8 @@ def load_config(path=None):
         c["can_continuous_approach"], bool
     ):
         raise ValueError("Continuous transit switch must be a boolean")
+    if not isinstance(c["can_pregrasp_visual_alignment"], bool):
+        raise ValueError("Pregrasp visual alignment switch must be a boolean")
     if np.linalg.norm(c["tool_offset_m"]) > 0.025:
         raise ValueError("Tool offset exceeds the supported 25 mm calibration range")
     if not np.all(np.array(c["workspace_max_m"]) > c["workspace_min_m"]):
