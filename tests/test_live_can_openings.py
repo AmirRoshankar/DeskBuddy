@@ -71,7 +71,10 @@ def test_detection_worker_returns_can_and_hole_in_one_report(monkeypatch):
     monkeypatch.setattr(
         yolo_perception,
         "scene_can_openings",
-        lambda boxes, config, secondary: ([dict(center_m=[0.2, 0, 0.12])], "detected"),
+        lambda boxes, config, secondary, **kwargs: (
+            [dict(center_m=[0.2, 0, 0.12])],
+            "detected",
+        ),
     )
     boxes, report = service.detect_frame(None, None, None, {})
     assert boxes == [box] and report["can_openings"][0]["center_m"] == [0.2, 0, 0.12]
@@ -82,3 +85,48 @@ def test_grasp_uses_hole_associated_with_current_can():
     openings = [dict(lid_center_m=[0.2, 0, 0.12]), dict(lid_center_m=[0.4, 0, 0.12])]
     assert select_can_opening(openings, dict(center_m=[0.39, 0, 0])) is openings[1]
     assert select_can_opening(openings, dict(center_m=[0.7, 0, 0])) is None
+
+
+def test_brief_geometry_hold_requires_current_webcam_evidence_and_expires(monkeypatch):
+    from deskbuddy.trajectory import yolo_perception
+
+    service = object.__new__(YoloService)
+    detected = iter([[object()], [], []])
+    service.detector = SimpleNamespace(
+        detect=lambda *a, **k: (
+            next(detected),
+            dict(secondary_view=dict(detections=[dict(roi=[0, 0, 20, 40])])),
+        )
+    )
+    times = iter([10.0, 10.4, 11.0])
+    monkeypatch.setattr(yolo_perception.time, "time", lambda: next(times))
+    sizes = []
+
+    def holes(boxes, config, secondary, **kwargs):
+        sizes.append(len(boxes))
+        return [], "test"
+
+    monkeypatch.setattr(yolo_perception, "scene_can_openings", holes)
+    for _ in range(3):
+        service.detect_frame(None, None, None, {})
+    assert sizes == [1, 1, 0]
+
+
+def test_missing_webcam_can_never_keeps_an_old_hole(monkeypatch):
+    from deskbuddy.trajectory import yolo_perception
+
+    service = object.__new__(YoloService)
+    service.last_can_seen = 10.0
+    service.last_can_boxes = [object()]
+    service.detector = SimpleNamespace(
+        detect=lambda *a, **k: ([], dict(secondary_view=dict(detections=[])))
+    )
+    monkeypatch.setattr(yolo_perception.time, "time", lambda: 10.1)
+    sizes = []
+    monkeypatch.setattr(
+        yolo_perception,
+        "scene_can_openings",
+        lambda boxes, *a, **k: (sizes.append(len(boxes)) or [], "test"),
+    )
+    service.detect_frame(None, None, None, {})
+    assert sizes == [0]

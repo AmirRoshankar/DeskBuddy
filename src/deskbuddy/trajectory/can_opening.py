@@ -282,7 +282,7 @@ def draw_opening(image, result, debug):
     return out
 
 
-def dark_spot_center(rgb, roi):
+def dark_spot_center(rgb, roi, lid_polygon=None):
     """Centroid of a dark connected region within the upper 45% of a can box."""
     image = np.asarray(rgb)
     height, width = image.shape[:2]
@@ -296,15 +296,27 @@ def dark_spot_center(rgb, roi):
         image[y0:bottom, x0:x1, :3].astype(np.uint8), cv2.COLOR_RGB2GRAY
     )
     gray = cv2.GaussianBlur(gray, (3, 3), 0)
-    median = float(np.median(gray))
-    otsu, _ = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    valid = np.ones(gray.shape, np.uint8)
+    if lid_polygon is not None:
+        valid[:] = 0
+        polygon = np.rint(np.asarray(lid_polygon) - [x0, y0]).astype(np.int32)
+        cv2.fillPoly(valid, [polygon], 1)
+        if int(valid.sum()) < 20:
+            raise ValueError(
+                "Projected lid and webcam can box disagree; no lid pixels to search"
+            )
+    values = gray[valid.astype(bool)]
+    median = float(np.median(values))
+    otsu, _ = cv2.threshold(
+        values.reshape(-1, 1), 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU
+    )
     threshold = min(float(otsu), median * 0.6, 85.0)
-    dark = (gray <= threshold).astype(np.uint8)
+    dark = ((gray <= threshold) & valid.astype(bool)).astype(np.uint8)
     count, labels, stats, centers = cv2.connectedComponentsWithStats(dark, 8)
     candidates = []
     for label in range(1, count):
         x, y, w, h, area = stats[label]
-        if area < 5 or area > gray.size * 0.35:
+        if area < 5 or area > int(valid.sum()) * 0.35:
             continue
         if x == 0 or y == 0 or x + w == gray.shape[1] or y + h == gray.shape[0]:
             continue
@@ -342,9 +354,40 @@ def detect_webcam_opening(rgb, config, can, debug=None):
     )
     base = np.asarray(can["center_m"], float)
     roi = silhouette_roi(project, base[:2], base[2])
-    spot = dark_spot_center(rgb, roi)
+    detections = can.get("webcam_detections") or []
+    if detections:
+        predicted = np.asarray(roi, float)
+
+        def overlap(item):
+            box = np.asarray(item["roi"], float)
+            intersection = np.maximum(
+                0,
+                np.minimum(predicted[2:], box[2:]) - np.maximum(predicted[:2], box[:2]),
+            ).prod()
+            union = (
+                np.maximum(0, predicted[2:] - predicted[:2]).prod()
+                + np.maximum(0, box[2:] - box[:2]).prod()
+                - intersection
+            )
+            return intersection / max(union, 1)
+
+        matched = max(detections, key=overlap)
+        if overlap(matched) < 0.05:
+            raise ValueError("Webcam can box moved away from the 3D estimate")
+        roi = matched["roi"]
     seam_z = float(base[2] + can["height_m"])
     panel_z = seam_z - LID_PANEL_BELOW_SEAM_M
+    angles = np.linspace(0, 2 * np.pi, 80, endpoint=False)
+    radius = max(0.005, lid_radius(can) - 0.001)
+    outline = project(
+        np.c_[
+            base[:2] + radius * np.c_[np.cos(angles), np.sin(angles)],
+            np.full(len(angles), panel_z),
+        ]
+    )
+    if debug is not None:
+        debug.update(can_roi_px=list(roi), lid_outline_px=outline.tolist())
+    spot = dark_spot_center(rgb, roi, lid_polygon=outline)
     plane = lid_plane_homography(project, base[:2], panel_z)
     xy = cv2.perspectiveTransform(np.float32([[spot["pixel"]]]), plane)[0, 0]
     offset = xy - base[:2]
@@ -357,7 +400,7 @@ def detect_webcam_opening(rgb, config, can, debug=None):
         azimuth_rad=float(np.arctan2(offset[1], offset[0])),
         lid_radius_m=lid_radius(can),
         estimated=True,
-        source="webcam RGB: dark spot in upper can box",
+        source="webcam RGB: dark region inside lid and current can box",
         camera="webcam",
         lid_views_m=dict(used="webcam only"),
     )

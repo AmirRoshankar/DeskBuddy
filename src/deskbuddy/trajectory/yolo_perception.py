@@ -555,7 +555,7 @@ class YoloDetector:
         )
 
 
-def scene_can_openings(boxes, config, secondary, now=None):
+def scene_can_openings(boxes, config, secondary, now=None, webcam_detections=None):
     """Webcam-only hole estimates paired with this frame's fresh can boxes."""
     from ..can_discard import detect_can
     from .can_opening import detect_webcam_opening
@@ -567,10 +567,15 @@ def scene_can_openings(boxes, config, secondary, now=None):
     now = time.time() if now is None else now
     if not 0 <= now - secondary[1] <= 2:
         return [], "webcam stale"
+    if not boxes:
+        return [], "can not detected"
     openings = []
+    failures = []
     for box in boxes:
         try:
             can = detect_can([box], config)
+            if webcam_detections:
+                can["webcam_detections"] = webcam_detections
             opening = detect_webcam_opening(secondary[0], config, can)
             openings.append(
                 dict(
@@ -580,9 +585,12 @@ def scene_can_openings(boxes, config, secondary, now=None):
                     detection_unix_s=now,
                 )
             )
-        except (ValueError, RuntimeError, KeyError):
+        except (ValueError, RuntimeError, KeyError) as exc:
+            failures.append(str(exc))
             continue  # A closed/occluded lid does not invalidate its can box.
-    return openings, "detected" if openings else "no visible opening"
+    return openings, "detected" if openings else (
+        failures[-1] if failures else "no visible opening"
+    )
 
 
 class YoloService:
@@ -601,6 +609,8 @@ class YoloService:
         self.last_secondary_image = None
         self.last_inference = 0.0
         self.skipped_frames = 0
+        self.last_can_boxes = []
+        self.last_can_seen = -float("inf")
         # Raised by the GUI while a path preview is being computed, so object
         # detection geometry does not compete with planning for the CPU.
         self.min_interval_s = 0.05
@@ -613,7 +623,28 @@ class YoloService:
             rgb, depth, intrinsics, config, arm, q, **kwargs
         )
         began = time.perf_counter()
-        openings, status = scene_can_openings(boxes, config, secondary)
+        now = time.time()
+        webcam_detections = (report.get("secondary_view") or {}).get("detections", [])
+        if boxes:
+            self.last_can_boxes = copy.deepcopy(boxes)
+            self.last_can_seen = now
+        hole_boxes = boxes
+        if (
+            not boxes
+            and webcam_detections
+            and now - getattr(self, "last_can_seen", -float("inf")) < 0.75
+        ):
+            hole_boxes = getattr(self, "last_can_boxes", [])
+        openings, status = scene_can_openings(
+            hole_boxes, config, secondary, webcam_detections=webcam_detections
+        )
+        report["hole_geometry"] = (
+            "fresh"
+            if boxes
+            else "brief hold with current webcam evidence"
+            if hole_boxes
+            else "none"
+        )
         report.update(
             can_openings=openings,
             hole_detection=status,
@@ -672,6 +703,8 @@ class YoloService:
                     confirmations=2, removal_confirmations=3, world_m=0.012, pixels=10
                 )
                 self.last_image = None
+                self.last_can_boxes = []
+                self.last_can_seen = -float("inf")
             now = time.monotonic()
             image = image_signature(rgb)
             second_image = (
